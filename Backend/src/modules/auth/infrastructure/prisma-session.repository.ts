@@ -1,4 +1,9 @@
-import type { SessionRepository } from '../domain/session.repository.js';
+import type { Tx } from '../../../shared/db/index.js';
+import type {
+  SessionRepository,
+  UserForActivation,
+  UserForLogin,
+} from '../domain/session.repository.js';
 
 /**
  * Implementacion de `SessionRepository` con Prisma Client.
@@ -9,8 +14,8 @@ import type { SessionRepository } from '../domain/session.repository.js';
  * token valido de otro local no aparece, y el login responde 401 igual que con
  * un token inventado — sin forma de averiguar que el token sirve en otro lado.
  */
-export const prismaSessionRepository: SessionRepository = {
-  async findUserByLogin(tx, login) {
+export class PrismaSessionRepository implements SessionRepository {
+  async findUserByLogin(tx: Tx, login: string): Promise<UserForLogin | null> {
     const user = await tx.user.findFirst({
       // El unique es (tenant_id, login), y el tenant lo pone RLS.
       where: { login, deletedAt: null },
@@ -40,18 +45,24 @@ export const prismaSessionRepository: SessionRepository = {
       active: user.active,
       roleTemplateKeys: user.branchRoles.map((br) => br.role.templateKey),
     };
-  },
+  }
 
-  async findUserByActivationTokenHash(tx, tokenHash) {
+  async findUserByActivationTokenHash(
+    tx: Tx,
+    tokenHash: string,
+  ): Promise<UserForActivation | null> {
     const user = await tx.user.findFirst({
       where: { activationTokenHash: tokenHash, deletedAt: null, active: true },
       select: { id: true, activationExpiresAt: true },
     });
 
     return user;
-  },
+  }
 
-  async activateUser(tx, data) {
+  async activateUser(
+    tx: Tx,
+    data: { userId: string; passwordHash: string; verifyEmail: boolean },
+  ): Promise<number> {
     // Una sola sentencia condicionada a que el token siga puesto. Si dos
     // activaciones llegan con el mismo link, la segunda afecta 0 filas: el
     // `updateMany` con el filtro es lo que convierte "un solo uso" en una
@@ -70,9 +81,18 @@ export const prismaSessionRepository: SessionRepository = {
     });
 
     return count;
-  },
+  }
 
-  async createSession(tx, data) {
+  async createSession(
+    tx: Tx,
+    data: {
+      tenantId: string;
+      userId: string;
+      tokenHash: string;
+      expiresAt: Date;
+      device: string | null;
+    },
+  ): Promise<string> {
     const session = await tx.userSession.create({
       data: {
         tenantId: data.tenantId,
@@ -87,9 +107,18 @@ export const prismaSessionRepository: SessionRepository = {
     });
 
     return session.id;
-  },
+  }
 
-  async findSessionByTokenHash(tx, tokenHash) {
+  async findSessionByTokenHash(
+    tx: Tx,
+    tokenHash: string,
+  ): Promise<{
+    id: string;
+    tenantId: string;
+    userId: string | null;
+    expiresAt: Date;
+    revokedAt: Date | null;
+  } | null> {
     return tx.userSession.findUnique({
       where: { tokenHash },
       select: {
@@ -100,37 +129,40 @@ export const prismaSessionRepository: SessionRepository = {
         revokedAt: true,
       },
     });
-  },
+  }
 
-  async revokeSession(tx, sessionId) {
+  async revokeSession(tx: Tx, sessionId: string): Promise<void> {
     // updateMany y no update: si la sesion no existe o es de otro local, esto
     // afecta 0 filas en vez de lanzar. Cerrar sesion nunca deberia fallar.
     await tx.userSession.updateMany({
       where: { id: sessionId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
-  },
+  }
 
-  async revokeAllSessionsOf(tx, userId) {
+  async revokeAllSessionsOf(tx: Tx, userId: string): Promise<number> {
     const { count } = await tx.userSession.updateMany({
       where: { userId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
 
     return count;
-  },
+  }
 
-  async touchSession(tx, sessionId) {
+  async touchSession(tx: Tx, sessionId: string): Promise<void> {
     await tx.userSession.updateMany({
       where: { id: sessionId },
       data: { lastUsedAt: new Date() },
     });
-  },
+  }
 
-  async updatePasswordHash(tx, data) {
+  async updatePasswordHash(
+    tx: Tx,
+    data: { userId: string; passwordHash: string },
+  ): Promise<void> {
     await tx.user.updateMany({
       where: { id: data.userId },
       data: { passwordHash: data.passwordHash },
     });
-  },
-};
+  }
+}
