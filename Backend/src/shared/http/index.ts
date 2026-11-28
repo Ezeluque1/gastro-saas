@@ -18,6 +18,9 @@ export type {
   SessionInfo,
   TenantContext,
   SessionContext,
+  TenantHandler,
+  SessionHandler,
+  RouteResult,
 } from './route-context.js';
 export { validate, strict, type RequestSchemas } from './validate.js';
 export {

@@ -162,6 +162,10 @@ tests/
 
 Las llamadas a servicios externos (por ejemplo enviar un mensaje de WhatsApp) no se hacen dentro de la transacción: se encolan como trabajo en segundo plano después de confirmar, para no mantener la conexión a la base ocupada esperando a un tercero.
 
+**Cómo se implementa el ciclo (precisado al implementar la fase 1.3).** Los pasos 3 a 9 no son middlewares encadenados, sino un envoltorio del handler (`tenantRoute` / `sessionRoute` en `shared/http/route-context.ts`). El motivo es técnico: las transacciones interactivas de Prisma viven dentro de un callback y se confirman al terminarlo, así que un middleware que abriera la transacción y llamara a `next()` la cerraría antes de que el handler la usara.
+
+El orden de los pasos 8 y 9 — **confirmar y después responder** — no es un detalle de estilo. La primera versión le pasaba `res` al handler, que escribía la respuesta dentro del callback, o sea antes del commit: el cliente recibía un `200` y su cookie de sesión mientras la transacción todavía podía fallar o revertirse. Pasaba siempre en local, porque el commit era más rápido que la consulta siguiente, y falló en CI. Ahora el handler **devuelve** un resultado (`status`, `body` y un `beforeSend` para cookies y cabeceras) y el envoltorio lo escribe recién con la transacción confirmada. El contexto no incluye `res`, así que el error no se puede cometer: lo rechaza el compilador.
+
 ### Prisma y el contexto de tenant
 
 Prisma no aplica RLS por su cuenta. Lo que hace funcionar el aislamiento es que toda consulta de negocio corra dentro de una transacción interactiva donde antes se fijó el tenant. Ese es el único punto de entrada a la base:

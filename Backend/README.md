@@ -22,7 +22,7 @@ y Docker.
 cp .env.example .env
 cp .env.test.example .env.test
 npm install
-npm run test:local          # levanta Postgres, migra y corre las 176 pruebas
+npm run test:local          # levanta Postgres, migra y corre las 180 pruebas
 ```
 
 `test:local` es el comando que levanta todo: arranca el contenedor, espera su
@@ -190,6 +190,19 @@ Tres detalles que son fáciles de pasar por alto y están cubiertos por pruebas:
   lado.
 - El token de activación vale **una sola vez**, garantizado por un `UPDATE`
   condicionado a que el token siga puesto, no por un chequeo previo.
+
+**Una transacción por request, y la respuesta después del commit.** El
+contexto de ruta (`shared/http/route-context.ts`) es un envoltorio del handler y
+no un middleware, porque las transacciones de Prisma viven en un callback. El
+handler **devuelve** `{ status, body, beforeSend }` y el envoltorio escribe la
+respuesta recién con la transacción confirmada.
+
+No es estilo: la primera versión pasaba `res` al handler y la respuesta salía
+antes del commit, así que el cliente recibía un `200` y su cookie de sesión
+mientras la transacción todavía podía revertirse. Pasaba siempre en local y
+falló en CI. El contexto ya no incluye `res`, así que el error lo rechaza el
+compilador — que es una protección más fuerte que una prueba, porque el bug
+dependía del tiempo.
 
 **CSRF.** `Sec-Fetch-Site` como señal principal y comparación exacta de `Origin`
 como respaldo, en todas las escrituras **incluido el login** (existe el CSRF de

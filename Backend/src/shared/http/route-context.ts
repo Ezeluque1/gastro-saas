@@ -15,10 +15,18 @@ import { readCookie } from './cookies.js';
  * el callback termina, la transaccion se confirma. Un middleware que la abriera
  * y llamara a `next()` la cerraria antes de que el handler la use.
  *
- * Por eso la transaccion la abre un envoltorio del handler. El efecto es el que
- * el documento busca: UNA transaccion por request, con `app.tenant_id` fijado,
- * y el handler recibe el `tx` ya listo. Si se abrieran dos, la segunda no veria
- * lo que escribio la primera.
+ * El efecto es el que el documento busca: UNA transaccion por request, con
+ * `app.tenant_id` fijado, y el handler recibe el `tx` ya listo.
+ *
+ * **Por que el handler devuelve la respuesta en vez de escribirla.** El
+ * contexto NO trae `res`, a proposito. La primera version se lo pasaba y los
+ * handlers hacian `res.json(...)` adentro del callback, o sea ANTES del commit:
+ * el cliente recibia un 200 y su cookie de sesion mientras la transaccion
+ * todavia podia fallar. Se comprobo demorando el commit 400 ms, con lo que
+ * fallaron 8 pruebas. Devolviendo un resultado, la respuesta se escribe recien
+ * cuando la transaccion se confirmo, que es el orden que fija el documento
+ * ("si todo salio bien se confirma la transaccion" y despues "la respuesta
+ * sale").
  *
  * docs/Backend: "Ciclo de una request" y "Prisma y el contexto de tenant".
  */
@@ -36,9 +44,26 @@ export interface SessionInfo {
   readonly userId: string;
 }
 
+/**
+ * Lo que devuelve un handler.
+ *
+ * Se escribe DESPUES de que la transaccion se confirma.
+ */
+export interface RouteResult {
+  readonly status: number;
+  /** Sin cuerpo (204) si va `undefined`. */
+  readonly body?: unknown;
+  /**
+   * Cookies y cabeceras. Corre despues del commit, justo antes de enviar.
+   *
+   * Es lo que evita fijar una cookie de sesion para una transaccion que
+   * despues se revierte.
+   */
+  readonly beforeSend?: (res: Response) => void;
+}
+
 export interface TenantContext {
   readonly req: Request;
-  readonly res: Response;
   readonly tx: Tx;
   readonly tenant: TenantInfo;
 }
@@ -46,6 +71,9 @@ export interface TenantContext {
 export interface SessionContext extends TenantContext {
   readonly session: SessionInfo;
 }
+
+export type TenantHandler = (ctx: TenantContext) => Promise<RouteResult>;
+export type SessionHandler = (ctx: SessionContext) => Promise<RouteResult>;
 
 declare global {
   // eslint-disable-next-line @typescript-eslint/no-namespace
@@ -111,6 +139,18 @@ export function tenantCookiePath(slug: string): string {
   return `/l/${slug}`;
 }
 
+/** Escribe la respuesta, ya con la transaccion confirmada. */
+function send(res: Response, result: RouteResult): void {
+  result.beforeSend?.(res);
+
+  if (result.body === undefined) {
+    res.status(result.status).end();
+    return;
+  }
+
+  res.status(result.status).json(result.body);
+}
+
 /**
  * Envuelve un handler que necesita el local pero no una sesion: login,
  * activacion.
@@ -118,9 +158,7 @@ export function tenantCookiePath(slug: string): string {
  * Abre la transaccion con `app.tenant_id` ya fijado, asi que todo lo que haga
  * el handler queda limitado a ese local por RLS.
  */
-export function tenantRoute(
-  handler: (ctx: TenantContext) => Promise<void>,
-): RequestHandler {
+export function tenantRoute(handler: TenantHandler): RequestHandler {
   return (req, res, next) => {
     let tenant: TenantInfo;
 
@@ -131,9 +169,9 @@ export function tenantRoute(
       return;
     }
 
-    void withTenant(tenant.id, async (tx) => handler({ req, res, tx, tenant })).then(
-      () => {
-        // La respuesta la manda el handler.
+    void withTenant(tenant.id, async (tx) => handler({ req, tx, tenant })).then(
+      (result) => {
+        send(res, result);
       },
       (error: unknown) => {
         next(error);
@@ -158,7 +196,7 @@ export function tenantRoute(
 export function sessionRoute(
   validate: (tx: Tx, token: string) => Promise<SessionInfo | null>,
   cookieName: string,
-  handler: (ctx: SessionContext) => Promise<void>,
+  handler: SessionHandler,
 ): RequestHandler {
   return (req, res, next) => {
     let tenant: TenantInfo;
@@ -187,10 +225,10 @@ export function sessionRoute(
         throw new UnauthenticatedError();
       }
 
-      await handler({ req, res, tx, tenant, session });
+      return handler({ req, tx, tenant, session });
     }).then(
-      () => {
-        // La respuesta la manda el handler.
+      (result) => {
+        send(res, result);
       },
       (error: unknown) => {
         next(error);

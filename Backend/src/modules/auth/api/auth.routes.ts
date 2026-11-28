@@ -13,7 +13,7 @@ import {
   validate,
 } from '../../../shared/http/index.js';
 import type { Tx } from '../../../shared/db/index.js';
-import type { SessionInfo } from '../../../shared/http/index.js';
+import type { SessionHandler, SessionInfo } from '../../../shared/http/index.js';
 import type { ActivateAccount } from '../application/activate-account.js';
 import type { GetMe } from '../application/get-me.js';
 import type { Login } from '../application/login.js';
@@ -45,7 +45,7 @@ export interface AuthRoutesDeps {
 export function authRoutes(deps: AuthRoutesDeps): Router {
   const router = Router();
 
-  const protegida = (handler: Parameters<typeof sessionRoute>[2]) =>
+  const protegida = (handler: SessionHandler) =>
     sessionRoute(deps.validateSession, SESSION_COOKIE_NAME, handler);
 
   // Todo lo que sigue cuelga del slug del local.
@@ -63,14 +63,14 @@ export function authRoutes(deps: AuthRoutesDeps): Router {
   local.post(
     '/auth/activate',
     validate({ body: activateSchema }),
-    tenantRoute(async ({ req, res, tx }) => {
+    tenantRoute(async ({ req, tx }) => {
       const body = req.body as { token: string; password: string };
 
       await deps.activateAccount(tx, body);
 
       // No se crea sesion: el usuario entra con su clave nueva por el login.
       // Asi se comprueba que la clave quedo bien y el flujo es uno solo.
-      res.status(204).end();
+      return { status: 204 };
     }),
   );
 
@@ -80,7 +80,7 @@ export function authRoutes(deps: AuthRoutesDeps): Router {
     loginRateLimitPerIp(),
     validate({ body: loginSchema }),
     loginRateLimitPerAccount(),
-    tenantRoute(async ({ req, res, tx, tenant }) => {
+    tenantRoute(async ({ req, tx, tenant }) => {
       const body = req.body as { login: string; password: string };
 
       const result = await deps.login(tx, {
@@ -93,42 +93,56 @@ export function authRoutes(deps: AuthRoutesDeps): Router {
         device: req.headers['user-agent']?.slice(0, 200) ?? null,
       });
 
-      setSessionCookie(res, SESSION_COOKIE_NAME, result.token, {
-        path: tenantCookiePath(tenant.slug),
-        maxAgeSeconds: result.ttlSeconds,
-      });
-
-      res.status(200).json({
-        mustChangePassword: result.mustChangePassword,
-        expiresAt: result.expiresAt.toISOString(),
-      });
+      return {
+        status: 200,
+        body: {
+          mustChangePassword: result.mustChangePassword,
+          expiresAt: result.expiresAt.toISOString(),
+        },
+        // La cookie se fija recien cuando la transaccion se confirmo: no se le
+        // entrega al cliente una sesion que podria no existir.
+        beforeSend: (res) => {
+          setSessionCookie(res, SESSION_COOKIE_NAME, result.token, {
+            path: tenantCookiePath(tenant.slug),
+            maxAgeSeconds: result.ttlSeconds,
+          });
+        },
+      };
     }),
   );
 
   /** `POST /auth/logout` — revoca la sesion y borra la cookie. */
   local.post(
     '/auth/logout',
-    protegida(async ({ res, tx, tenant, session }) => {
+    protegida(async ({ tx, tenant, session }) => {
       await deps.logout(tx, session.id);
 
-      // El path tiene que ser el MISMO con el que se fijo, o el navegador
-      // ignora el borrado y la cookie queda viva en el cliente.
-      clearSessionCookie(res, SESSION_COOKIE_NAME, tenantCookiePath(tenant.slug));
-
-      res.status(204).end();
+      return {
+        status: 204,
+        // El path tiene que ser el MISMO con el que se fijo, o el navegador
+        // ignora el borrado y la cookie queda viva en el cliente.
+        beforeSend: (res) => {
+          clearSessionCookie(res, SESSION_COOKIE_NAME, tenantCookiePath(tenant.slug));
+        },
+      };
     }),
   );
 
   /** `GET /auth/me` — lo primero que pide el frontend. */
   local.get(
     '/auth/me',
-    protegida(async ({ res, tx, session }) => {
+    protegida(async ({ tx, session }) => {
       const me = await deps.getMe(tx, session.userId);
 
-      // Sin cache: los permisos cambian y un cambio de rol tiene que verse en
-      // la proxima carga, no cuando al navegador se le ocurra.
-      res.setHeader('Cache-Control', 'no-store');
-      res.status(200).json(me);
+      return {
+        status: 200,
+        body: me,
+        // Sin cache: los permisos cambian y un cambio de rol tiene que verse en
+        // la proxima carga, no cuando al navegador se le ocurra.
+        beforeSend: (res) => {
+          res.setHeader('Cache-Control', 'no-store');
+        },
+      };
     }),
   );
 
