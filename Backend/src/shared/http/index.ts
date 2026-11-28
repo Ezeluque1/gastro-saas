@@ -2,6 +2,23 @@ export { requestContext, getRequestId, REQUEST_ID_HEADER } from './request-conte
 export { errorHandler, notFoundHandler } from './error-handler.js';
 export { jsonOnly } from './json-only.js';
 export { generalRateLimit } from './rate-limit.js';
+export { loginRateLimitPerAccount, loginRateLimitPerIp } from './login-rate-limit.js';
+export type { LoginRateLimitOptions } from './login-rate-limit.js';
+export { csrfGuard } from './csrf.js';
+export { readCookie, setSessionCookie, clearSessionCookie } from './cookies.js';
+export type { SessionCookieOptions } from './cookies.js';
+export {
+  tenantFromSlug,
+  tenantRoute,
+  sessionRoute,
+  tenantCookiePath,
+} from './route-context.js';
+export type {
+  TenantInfo,
+  SessionInfo,
+  TenantContext,
+  SessionContext,
+} from './route-context.js';
 export { validate, strict, type RequestSchemas } from './validate.js';
 export {
   paginationQuerySchema,

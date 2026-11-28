@@ -542,7 +542,7 @@ Todos los usuarios, repartidores incluidos, entran con usuario y contraseña. Lo
 ### Autenticación
 
 - **Contraseñas:** se guardan con un hash lento (argon2id) y nunca en claro.
-- **Sesión en el servidor, sin JWT ni token de renovación.** Un token opaco, guardado como hash en `user_sessions` (usuario, hash, vencimiento, revocación, dispositivo) y validado en cada request, con una caché corta. Revocar es inmediato: al restablecer o cambiar una clave, al dar de baja a un empleado y al suspender un local. La duración es configurable por rol, para que el repartidor mantenga la sesión larga en el celular. Si en el futuro hay varios servicios, se puede sumar JWT.
+- **Sesión en el servidor, sin JWT ni token de renovación.** Un token opaco, guardado como hash en `user_sessions` (usuario, hash, vencimiento, revocación, dispositivo) y validado en cada request, con una caché corta. Revocar es inmediato: al restablecer o cambiar una clave, al dar de baja a un empleado y al suspender un local. La duración es configurable por rol, para que el repartidor mantenga la sesión larga en el celular. **Valores elegidos al implementar la fase 1.3:** 12 horas para los roles de mostrador (cubren un turno completo en una computadora compartida) y 30 días para el repartidor. Si un usuario tiene varios roles, gana el más largo. **La caché corta se postergó a propósito:** choca con que revocar sea inmediato, y la revocación existe justo para los casos urgentes (dar de baja a un empleado, suspender un local). Es una consulta indexada por hash de token; se agrega si la medición lo justifica, no por suposición. Si en el futuro hay varios servicios, se puede sumar JWT.
 - **Cookie:** el token viaja en una cookie `httpOnly` con el path del local, para no mezclar sesiones entre locales. También autentica el stream de eventos en vivo. El `tenant_id` sale de la fila de la sesión y no del cliente, y los permisos se consultan en cada request, así un cambio de rol se aplica de inmediato. Como la sesión va en cookie, las acciones que modifican datos necesitan protección CSRF (`SameSite` y verificación del origen): consecuencia de esta decisión, definida en la sección API.
 - **Protección del login:** límite de intentos y bloqueo temporal tras varios fallos.
 
@@ -758,6 +758,8 @@ Todos los errores responden `application/problem+json` ([RFC 9457](https://www.r
 | `unauthenticated` | 401 | Sin sesión, sesión vencida o revocada. El frontend vuelve al login del local. |
 | `invalid_credentials` | 401 | Login fallido. Es el mismo error si el local no existe, el usuario no existe o la clave es incorrecta. |
 | `permission_denied` | 403 | Falta un permiso, o el local de la sesión no coincide con el slug de la ruta (código tenant\_mismatch). Trae `permission` (por ejemplo `orders.discount_over_limit`) y, si aplica, el tope vigente. |
+
+**Sobre `tenant_mismatch` (precisado al implementar la fase 1.3).** Las rutas de un local resuelven primero el slug y buscan la sesión con el contexto de tenant ya fijado, así que un token válido de **otro** local simplemente no aparece: RLS lo esconde. Esas requests responden `401 unauthenticated`, igual que con un token inventado. Es deliberado y más seguro — distinguirlo requeriría una función `SECURITY DEFINER` que lea `user_sessions` sin contexto, agrandando la superficie que saltea el aislamiento, y le confirmaría a un atacante que su token sirve en otro local. La cookie, que lleva `Path=/l/{slug}`, ya evita que el navegador mande la sesión de un local a otro. El código `tenant_mismatch` sigue en el contrato para las sesiones de soporte de la fase 8.
 | `tenant_suspended` | 403 | Local suspendido: Dueño y Encargado pueden leer pero no escribir. |
 | `csrf_rejected` | 403 | Escritura que no pasa la verificación de origen (ver Protección CSRF). |
 | support\_mode\_forbidden | 403 | Ruta fuera de la lista de lectura permitida en modo soporte, incluidas las exportaciones. |
@@ -823,6 +825,8 @@ Como la sesión viaja en una cookie, el navegador la manda también cuando otro 
 6. **El login también se verifica** (hay CSRF de login: forzar a alguien a entrar con la cuenta del atacante). Cada login crea un token de sesión nuevo, nunca reutiliza uno anterior.
 
 **Excepciones.** El webhook de WhatsApp no usa cookie y se autentica con la firma del proveedor. El panel de plataforma aplica las mismas reglas con su propio host (admin.\<dominio>), su propia cookie y su propia tabla de sesiones.
+
+**Cookie de sesión de usuario.** Se llama `__Secure-sid` (definido al implementar la fase 1.3, por simetría con la de soporte). No usa el prefijo `__Host-` porque exige `Path=/` y esta cookie lleva el path del local. En desarrollo funciona sobre `http://localhost`, que los navegadores tratan como contexto seguro.
 
 **Cookie de soporte.** Las sesiones de soporte usan su propia cookie, `__Secure-support_sid`, con `HttpOnly; Secure; SameSite=Strict; Path=/l/{slug}` y `Max-Age` igual al tiempo restante de la sesión. Si llegan las dos cookies, gana la de soporte. Detalle en la sección API (Modo soporte).
 

@@ -3,6 +3,7 @@ import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 
 import { config } from './config/index.js';
+import { authModule } from './modules/auth/index.js';
 import { healthModule } from './modules/health/index.js';
 import {
   errorHandler,
@@ -100,7 +101,12 @@ export function createApp(options: AppOptions = {}): Express {
   app.use(jsonOnly());
   app.use(express.json({ limit: config.BODY_LIMIT }));
 
-  // 7. Modulos de negocio. Entran desde la Fase 1, bajo /l/{slug}/api/v1.
+  // 7. Modulos de negocio, bajo /l/{slug}/api/v1.
+  //
+  // `auth` va primero: la activacion y el login son publicos, y el resto de los
+  // modulos (fase 2 en adelante) se apoyan en su sesion.
+  app.use(authModule.routes);
+
   for (const router of options.routers ?? []) {
     app.use(router);
   }

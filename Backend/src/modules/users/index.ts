@@ -24,3 +24,9 @@ export {
   isPermission,
 } from './domain/permissions.js';
 export type { Permission, RoleTemplate, RoleTemplateKey } from './domain/permissions.js';
+
+export { resolveEffectivePermissions, can } from './domain/effective-permissions.js';
+export type {
+  RoleAssignment,
+  EffectivePermissions,
+} from './domain/effective-permissions.js';

@@ -7,9 +7,11 @@ Backend (arquitectura y contrato de la API) y el plan de fases. **Si el código 
 los documentos no coinciden, manda el documento** — y hay que actualizar el
 documento si algo cambió al implementarlo.
 
-Estado actual: **Fase 0**, **1.1** (esquema y aislamiento) y **1.2**
-(`create_tenant`) cerradas. Siguen la 1.3 (login y sesiones) y la 1.4 (ciclo de
-claves y estados del local).
+Estado actual: **Fase 0**, **1.1** (esquema y aislamiento), **1.2**
+(`create_tenant`) y **1.3** (activación, login y sesiones) cerradas. Con eso el
+entregable de la Fase 1 funciona de punta a punta: se da de alta un local, el
+Dueño activa su cuenta, entra y consulta `/me`. Sigue la 1.4 (cambio de clave,
+clave temporal, recuperación por email y estados del local).
 
 ## Arranque
 
@@ -20,7 +22,7 @@ y Docker.
 cp .env.example .env
 cp .env.test.example .env.test
 npm install
-npm run test:local          # levanta Postgres, migra y corre las 121 pruebas
+npm run test:local          # levanta Postgres, migra y corre las 176 pruebas
 ```
 
 `test:local` es el comando que levanta todo: arranca el contenedor, espera su
@@ -166,6 +168,32 @@ la API. El rol Dueño no guarda sus permisos fila por fila — se calculan — a
 permiso nuevo le llega solo sin migrar datos. La plantilla de roles que
 `create_tenant` va a copiar está ahí, con una prueba de que no referencia
 permisos inexistentes.
+
+**Autenticación.** Contraseñas con **argon2id** (parámetros de OWASP), sesiones
+del lado del servidor sin JWT: el token que viaja en la cookie es opaco y de la
+base solo sale su SHA-256. La cookie es `__Secure-sid`, con `HttpOnly`,
+`Secure`, `SameSite=Strict` y `Path=/l/{slug}` — ese path es lo que evita que el
+navegador mande la sesión de un local a las rutas de otro.
+
+Dura 12 horas en los roles de mostrador y 30 días en el repartidor, que lleva el
+celular encima. **No hay caché de validación**: revocar tiene que ser inmediato,
+porque se usa para dar de baja a un empleado o suspender un local.
+
+Tres detalles que son fáciles de pasar por alto y están cubiertos por pruebas:
+
+- Local inexistente, usuario inexistente, clave incorrecta, cuenta sin activar y
+  cuenta dada de baja responden **todos** `401 invalid_credentials`, idéntico. Y
+  cuando el usuario no existe **se verifica igual contra un hash señuelo**, para
+  que el tiempo de respuesta no delate qué cuentas hay.
+- La sesión se busca con RLS ya puesto, así que un token válido de **otro** local
+  no aparece y responde 401. No hay forma de averiguar que un token sirve en otro
+  lado.
+- El token de activación vale **una sola vez**, garantizado por un `UPDATE`
+  condicionado a que el token siga puesto, no por un chequeo previo.
+
+**CSRF.** `Sec-Fetch-Site` como señal principal y comparación exacta de `Origin`
+como respaldo, en todas las escrituras **incluido el login** (existe el CSRF de
+login). Sin ninguna de las dos señales, se rechaza.
 
 **Monitoreo.** `src/shared/monitoring/` es la única salida hacia Better Stack,
 con el SDK compatible con Sentry: cambiar de proveedor es cambiar el DSN. Sin
