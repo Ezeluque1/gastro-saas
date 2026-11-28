@@ -55,7 +55,7 @@ async function nuevoLocal(overrides: Record<string, unknown> = {}): Promise<Loca
     ...overrides,
   });
 
-  const result = await platformModule.createTenant(input);
+  const result = await platformModule.service.createTenant(input);
   if (result.alreadyExisted) throw new Error('el local ya existia');
 
   return {

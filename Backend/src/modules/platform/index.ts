@@ -5,12 +5,11 @@
 export { platformModule, createPlatformModule } from './platform.module.js';
 export type { PlatformModule } from './platform.module.js';
 
-export { makeCreateTenant } from './application/create-tenant.js';
+export { PlatformService } from './application/platform.service.js';
 export type {
-  CreateTenant,
   CreateTenantResult,
   TenantAlreadyExists,
   CreateTenantOutcome,
-} from './application/create-tenant.js';
+} from './application/platform.service.js';
 
 export type { PlatformAuditPort } from './domain/platform-audit.repository.js';

@@ -42,19 +42,24 @@ export interface TenantAlreadyExists {
 
 export type CreateTenantOutcome = CreateTenantResult | TenantAlreadyExists;
 
-export function makeCreateTenant(deps: {
-  tenants: TenantsService;
-  users: UsersService;
-  audit: PlatformAuditPort;
-}) {
-  return async function createTenant(
-    input: CreateTenantInput,
-  ): Promise<CreateTenantOutcome> {
+export class PlatformService {
+  /**
+   * Recibe los SERVICES de los otros modulos, no sus repositories: es como un
+   * modulo tiene que usar a otro. El puerto de auditoria va por interfaz para
+   * poder inyectar un doble.
+   */
+  constructor(
+    private readonly tenants: TenantsService,
+    private readonly users: UsersService,
+    private readonly audit: PlatformAuditPort,
+  ) {}
+
+  async createTenant(input: CreateTenantInput): Promise<CreateTenantOutcome> {
     // Idempotente por slug. Se pregunta con la funcion SECURITY DEFINER, que es
     // la unica forma de consultar por un slug sin tener contexto de tenant. Si
     // igual hubiera una carrera, la restriccion unica de `tenants.slug` la
     // corta y la transaccion se revierte completa.
-    const existing = await deps.tenants.resolveBySlug(input.slug);
+    const existing = await this.tenants.resolveBySlug(input.slug);
 
     if (existing !== null) {
       return { slug: input.slug, tenantId: existing.id, alreadyExisted: true };
@@ -66,10 +71,10 @@ export function makeCreateTenant(deps: {
     // CHECK de la politica de `tenants`, cuya condicion compara `id`. Es
     // incomodo a proposito y es lo que evita darle BYPASSRLS a la aplicacion.
     return withTenant(tenantId, async (tx) => {
-      const core = await deps.tenants.createCore(tx, tenantId, input);
-      const roles = await deps.users.createBaseRoles(tx, tenantId);
+      const core = await this.tenants.createCore(tx, tenantId, input);
+      const roles = await this.users.createBaseRoles(tx, tenantId);
 
-      const owner = await deps.users.createOwner(tx, {
+      const owner = await this.users.createOwner(tx, {
         tenantId,
         ownerRoleId: roles.byKey.owner,
         login: input.ownerLogin,
@@ -79,7 +84,7 @@ export function makeCreateTenant(deps: {
 
       // Dentro de la misma transaccion: si el alta se revierte, el registro
       // tambien.
-      await deps.audit.log(tx, {
+      await this.audit.log(tx, {
         action: 'create_tenant',
         tenantId,
         detail: {
@@ -108,7 +113,5 @@ export function makeCreateTenant(deps: {
         alreadyExisted: false,
       };
     });
-  };
+  }
 }
-
-export type CreateTenant = ReturnType<typeof makeCreateTenant>;
