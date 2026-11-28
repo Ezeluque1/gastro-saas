@@ -11,9 +11,12 @@ import type { TenantResolverPort } from '../domain/tenant.repository.js';
  * llamadas a funciones. Es tambien la unica consulta del sistema que corre
  * fuera de RLS.
  *
+ * No recibe `tx` a proposito: abre su propia transaccion SIN contexto de
+ * tenant, porque el contexto es justo lo que esta averiguando.
+ *
  * docs/Backend: "Login y consultas fuera de RLS".
  */
-export const sqlTenantResolver: TenantResolverPort = {
+export class SqlTenantResolver implements TenantResolverPort {
   async resolveBySlug(slug: string): Promise<ResolvedTenant | null> {
     const rows = await withoutTenant(
       'resolve_tenant_by_slug',
@@ -24,5 +27,5 @@ export const sqlTenantResolver: TenantResolverPort = {
     );
 
     return rows[0] ?? null;
-  },
-};
+  }
+}

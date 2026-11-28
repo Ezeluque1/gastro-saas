@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 
 import { withTenant } from '../../../shared/db/index.js';
-import type { CreateTenantInput, TenantsModule } from '../../tenants/index.js';
+import type { CreateTenantInput, TenantsService } from '../../tenants/index.js';
 import type { UsersModule } from '../../users/index.js';
 import type { PlatformAuditPort } from '../domain/platform-audit.repository.js';
 
@@ -43,7 +43,7 @@ export interface TenantAlreadyExists {
 export type CreateTenantOutcome = CreateTenantResult | TenantAlreadyExists;
 
 export function makeCreateTenant(deps: {
-  tenants: TenantsModule;
+  tenants: TenantsService;
   users: UsersModule;
   audit: PlatformAuditPort;
 }) {
@@ -54,7 +54,7 @@ export function makeCreateTenant(deps: {
     // la unica forma de consultar por un slug sin tener contexto de tenant. Si
     // igual hubiera una carrera, la restriccion unica de `tenants.slug` la
     // corta y la transaccion se revierte completa.
-    const existing = await deps.tenants.resolveTenantBySlug(input.slug);
+    const existing = await deps.tenants.resolveBySlug(input.slug);
 
     if (existing !== null) {
       return { slug: input.slug, tenantId: existing.id, alreadyExisted: true };
@@ -66,7 +66,7 @@ export function makeCreateTenant(deps: {
     // CHECK de la politica de `tenants`, cuya condicion compara `id`. Es
     // incomodo a proposito y es lo que evita darle BYPASSRLS a la aplicacion.
     return withTenant(tenantId, async (tx) => {
-      const core = await deps.tenants.createTenantCore(tx, tenantId, input);
+      const core = await deps.tenants.createCore(tx, tenantId, input);
       const roles = await deps.users.createBaseRoles(tx, tenantId);
 
       const owner = await deps.users.createOwner(tx, {

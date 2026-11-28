@@ -78,7 +78,7 @@ export function createAuthModule(): AuthModule {
   };
 
   const routes = authRoutes({
-    resolveTenant: (slug) => tenantsModule.resolveTenantBySlug(slug),
+    resolveTenant: (slug) => tenantsModule.service.resolveBySlug(slug),
     validateSession,
     activateAccount,
     login,

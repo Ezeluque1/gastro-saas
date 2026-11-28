@@ -19,7 +19,7 @@ export interface PlatformModule {
 export function createPlatformModule(): PlatformModule {
   return {
     createTenant: makeCreateTenant({
-      tenants: tenantsModule,
+      tenants: tenantsModule.service,
       users: usersModule,
       audit: sqlPlatformAudit,
     }),

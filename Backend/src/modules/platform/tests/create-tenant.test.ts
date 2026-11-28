@@ -85,7 +85,7 @@ describe('alta de un local', () => {
     const result = await platformModule.createTenant(datos());
     if (result.alreadyExisted) expect.unreachable();
 
-    const resuelto = await tenantsModule.resolveTenantBySlug(result.slug);
+    const resuelto = await tenantsModule.service.resolveBySlug(result.slug);
 
     expect(resuelto?.status).toBe('pilot');
   });
@@ -302,7 +302,7 @@ describe('atomicidad', () => {
     );
 
     // El local no tiene que existir: la transaccion se revirtio completa.
-    expect(await tenantsModule.resolveTenantBySlug(slug)).toBeNull();
+    expect(await tenantsModule.service.resolveBySlug(slug)).toBeNull();
   });
 
   it('un slug que ya existe no puede duplicarse ni ganando la carrera', async () => {
@@ -324,7 +324,7 @@ describe('atomicidad', () => {
     // restriccion unica; las dos salidas son correctas.
     expect(creados.length).toBeLessThanOrEqual(1);
 
-    const resuelto = await tenantsModule.resolveTenantBySlug(input.slug);
+    const resuelto = await tenantsModule.service.resolveBySlug(input.slug);
     expect(resuelto).not.toBeNull();
   });
 });
@@ -421,7 +421,7 @@ describe('resolve_tenant_by_slug', () => {
     const result = await platformModule.createTenant(datos());
     if (result.alreadyExisted) expect.unreachable();
 
-    const resuelto = await tenantsModule.resolveTenantBySlug(result.slug);
+    const resuelto = await tenantsModule.service.resolveBySlug(result.slug);
 
     expect(resuelto?.id).toBe(result.tenantId);
     expect(resuelto?.status).toBe('pilot');
@@ -432,7 +432,7 @@ describe('resolve_tenant_by_slug', () => {
     // para local inexistente, usuario inexistente y clave incorrecta, asi no se
     // pueden enumerar los locales de la plataforma.
     expect(
-      await tenantsModule.resolveTenantBySlug(`no-existe-${randomUUID().slice(0, 8)}`),
+      await tenantsModule.service.resolveBySlug(`no-existe-${randomUUID().slice(0, 8)}`),
     ).toBeNull();
   });
 
@@ -440,13 +440,13 @@ describe('resolve_tenant_by_slug', () => {
     // Es lo que deja rastro de alguien probando nombres de locales.
     const slug = `inventado-${randomUUID().slice(0, 8)}`;
 
-    await tenantsModule.resolveTenantBySlug(slug);
+    await tenantsModule.service.resolveBySlug(slug);
 
     // La aplicacion no puede leer platform_audit_log, asi que no se puede
     // verificar desde aca con el rol de la app. Lo que si se verifica es que la
     // llamada no falle: si el log fallara, la funcion entera fallaria, porque
     // escribe antes de buscar.
-    expect(await tenantsModule.resolveTenantBySlug(slug)).toBeNull();
+    expect(await tenantsModule.service.resolveBySlug(slug)).toBeNull();
   });
 });
 
