@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import { withTenant } from '../../../shared/db/index.js';
 import type { CreateTenantInput, TenantsService } from '../../tenants/index.js';
-import type { UsersModule } from '../../users/index.js';
+import type { UsersService } from '../../users/index.js';
 import type { PlatformAuditPort } from '../domain/platform-audit.repository.js';
 
 /**
@@ -44,7 +44,7 @@ export type CreateTenantOutcome = CreateTenantResult | TenantAlreadyExists;
 
 export function makeCreateTenant(deps: {
   tenants: TenantsService;
-  users: UsersModule;
+  users: UsersService;
   audit: PlatformAuditPort;
 }) {
   return async function createTenant(

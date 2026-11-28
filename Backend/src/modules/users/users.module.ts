@@ -1,9 +1,5 @@
-import {
-  makeCreateBaseRoles,
-  type CreateBaseRoles,
-} from './application/create-base-roles.js';
-import { makeCreateOwner, type CreateOwner } from './application/create-owner.js';
-import { prismaUserRepository } from './infrastructure/prisma-user.repository.js';
+import { UsersService } from './application/users.service.js';
+import { PrismaUserRepository } from './infrastructure/prisma-user.repository.js';
 
 /**
  * Configuracion del modulo `users`.
@@ -11,15 +7,11 @@ import { prismaUserRepository } from './infrastructure/prisma-user.repository.js
  * Unico lugar donde `application/` e `infrastructure/` se encuentran.
  */
 export interface UsersModule {
-  readonly createBaseRoles: CreateBaseRoles;
-  readonly createOwner: CreateOwner;
+  readonly service: UsersService;
 }
 
 export function createUsersModule(): UsersModule {
-  return {
-    createBaseRoles: makeCreateBaseRoles(prismaUserRepository),
-    createOwner: makeCreateOwner(prismaUserRepository),
-  };
+  return { service: new UsersService(new PrismaUserRepository()) };
 }
 
 export const usersModule = createUsersModule();

@@ -1,3 +1,5 @@
+import type { Tx } from '../../../shared/db/index.js';
+import type { Permission, RoleTemplateKey } from '../domain/permissions.js';
 import type { UserRepository } from '../domain/user.repository.js';
 
 /**
@@ -6,9 +8,25 @@ import type { UserRepository } from '../domain/user.repository.js';
  * Cliente tipado y no SQL crudo: el documento reserva el SQL crudo para donde
  * hace falta atomicidad, y aca no es el caso. Ademas `@updatedAt` se encarga de
  * `updated_at`, que es NOT NULL y sin default en la base.
+ *
+ * Sin estado ni dependencias en el constructor: recibe la transaccion por
+ * metodo, que es lo que mantiene UNA transaccion por request.
+ *
+ * Los parametros van anotados a mano. Con un objeto literal tipado como
+ * `UserRepository`, TypeScript los inferia del puerto; una clase con
+ * `implements` NO recibe ese tipado contextual, y sin las anotaciones quedarian
+ * en `any`.
  */
-export const prismaUserRepository: UserRepository = {
-  async createRole(tx, data): Promise<string> {
+export class PrismaUserRepository implements UserRepository {
+  async createRole(
+    tx: Tx,
+    data: {
+      tenantId: string;
+      name: string;
+      isSystem: boolean;
+      templateKey: RoleTemplateKey | null;
+    },
+  ): Promise<string> {
     const role = await tx.role.create({
       data: {
         tenantId: data.tenantId,
@@ -20,9 +38,12 @@ export const prismaUserRepository: UserRepository = {
     });
 
     return role.id;
-  },
+  }
 
-  async grantPermissions(tx, data): Promise<number> {
+  async grantPermissions(
+    tx: Tx,
+    data: { tenantId: string; roleId: string; permissions: readonly Permission[] },
+  ): Promise<number> {
     if (data.permissions.length === 0) return 0;
 
     // createMany en una sola ida a la base, en vez de un insert por permiso.
@@ -35,9 +56,19 @@ export const prismaUserRepository: UserRepository = {
     });
 
     return count;
-  },
+  }
 
-  async createUser(tx, data): Promise<string> {
+  async createUser(
+    tx: Tx,
+    data: {
+      tenantId: string;
+      login: string;
+      name: string;
+      email: string | null;
+      activationTokenHash: string | null;
+      activationExpiresAt: Date | null;
+    },
+  ): Promise<string> {
     // passwordHash queda nulo: el usuario elige su clave al activar la cuenta,
     // asi el administrador que da de alta el local nunca la conoce.
     const user = await tx.user.create({
@@ -53,9 +84,12 @@ export const prismaUserRepository: UserRepository = {
     });
 
     return user.id;
-  },
+  }
 
-  async assignRole(tx, data): Promise<void> {
+  async assignRole(
+    tx: Tx,
+    data: { tenantId: string; userId: string; branchId: string | null; roleId: string },
+  ): Promise<void> {
     await tx.userBranchRole.create({
       data: {
         tenantId: data.tenantId,
@@ -65,5 +99,5 @@ export const prismaUserRepository: UserRepository = {
       },
       select: { id: true },
     });
-  },
-};
+  }
+}

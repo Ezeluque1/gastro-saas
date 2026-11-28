@@ -20,7 +20,7 @@ export function createPlatformModule(): PlatformModule {
   return {
     createTenant: makeCreateTenant({
       tenants: tenantsModule.service,
-      users: usersModule,
+      users: usersModule.service,
       audit: sqlPlatformAudit,
     }),
     audit: sqlPlatformAudit,
