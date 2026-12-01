@@ -22,6 +22,7 @@ import {
   loginSchema,
   passwordResetConfirmSchema,
   passwordResetRequestSchema,
+  sessionIdParamsSchema,
 } from './auth.schemas.js';
 
 /**
@@ -83,6 +84,14 @@ export function authRouter(controller: AuthController, deps: AuthRouterDeps): Ro
     '/auth/change-password',
     validate({ body: changePasswordSchema }),
     protegida(controller.changePassword),
+  );
+
+  local.get('/auth/sessions', protegida(controller.listSessions));
+
+  local.delete(
+    '/auth/sessions/:id',
+    validate({ params: sessionIdParamsSchema }),
+    protegida(controller.closeSession),
   );
 
   // El limite va DESPUES de validar, para que su contador se lleve por el email

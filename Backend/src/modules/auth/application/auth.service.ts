@@ -1,6 +1,7 @@
 import type { Tx } from '../../../shared/db/index.js';
 import {
   InvalidCredentialsError,
+  NotFoundError,
   UnauthenticatedError,
   ValidationError,
 } from '../../../shared/errors/index.js';
@@ -173,6 +174,18 @@ export function invalidResetCodeError(): ValidationError {
     ],
     'El codigo no es valido o ya vencio. Pedi uno nuevo.',
   );
+}
+
+/** Una sesion propia tal como la ve el usuario. */
+export interface OwnSessionView {
+  readonly id: string;
+  /** Lo que dijo el navegador. Nunca una IP. */
+  readonly device: string | null;
+  readonly lastUsedAt: string | null;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  /** La sesion desde la que se esta mirando: no se la cierra por error. */
+  readonly current: boolean;
 }
 
 export class AuthService {
@@ -486,6 +499,54 @@ export class AuthService {
         ...passwordChangedEmail({ name: owner.name, tenantName: owner.tenantName }),
       },
     };
+  }
+
+  /**
+   * Las sesiones propias que todavia sirven.
+   *
+   * Marca cual es la actual para que el frontend no le ofrezca cerrarla como si
+   * fuera una mas, y para que el usuario pueda reconocer las que NO son suyas,
+   * que es el motivo por el que existe esta pantalla.
+   *
+   * Nunca sale el hash del token: con esto se reconocen y se cierran sesiones,
+   * no se opera con ellas.
+   */
+  async listOwnSessions(
+    tx: Tx,
+    input: { userId: string; currentSessionId: string },
+    now = new Date(),
+  ): Promise<readonly OwnSessionView[]> {
+    const sessions = await this.sessions.listActiveSessionsOf(tx, input.userId, now);
+
+    return sessions.map((s) => ({
+      id: s.id,
+      device: s.device,
+      lastUsedAt: s.lastUsedAt?.toISOString() ?? null,
+      createdAt: s.createdAt.toISOString(),
+      expiresAt: s.expiresAt.toISOString(),
+      current: s.id === input.currentSessionId,
+    }));
+  }
+
+  /**
+   * Cierra una sesion propia.
+   *
+   * Una sesion de otro usuario responde 404, no 403: igual que con RLS, no se
+   * puede averiguar que sesiones existen. Una sesion propia ya cerrada tambien
+   * da 404, y eso es deliberado — hace que las dos situaciones sean
+   * indistinguibles, y un recurso que ya no esta es justo lo que un 404
+   * describe.
+   */
+  async closeOwnSession(
+    tx: Tx,
+    input: { userId: string; sessionId: string },
+  ): Promise<void> {
+    const cerradas = await this.sessions.revokeOwnSession(tx, {
+      userId: input.userId,
+      sessionId: input.sessionId,
+    });
+
+    if (cerradas === 0) throw new NotFoundError('Esa sesion no existe.');
   }
 
   /**

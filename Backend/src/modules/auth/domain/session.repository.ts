@@ -43,6 +43,21 @@ export interface UserForPasswordChange {
   readonly tenantName: string;
 }
 
+/**
+ * Una sesion propia, para la pantalla de sesiones activas.
+ *
+ * No lleva el hash del token ni nada con lo que se pueda usar la sesion: la
+ * pantalla sirve para reconocer dispositivos y cerrar los que no son, no para
+ * operar con ellos.
+ */
+export interface OwnSession {
+  readonly id: string;
+  readonly device: string | null;
+  readonly lastUsedAt: Date | null;
+  readonly createdAt: Date;
+  readonly expiresAt: Date;
+}
+
 export interface SessionRepository {
   /** `null` si no existe, esta dado de baja o pertenece a otro local. */
   findUserByLogin(tx: Tx, login: string): Promise<UserForLogin | null>;
@@ -105,6 +120,23 @@ export interface SessionRepository {
     tx: Tx,
     data: { userId: string; exceptSessionId: string },
   ): Promise<number>;
+
+  /**
+   * Las sesiones vivas de un usuario, de la mas usada a la menos.
+   *
+   * Solo las que todavia sirven: una sesion revocada o vencida no es algo que
+   * el usuario pueda cerrar ni que le aporte nada ver.
+   */
+  listActiveSessionsOf(tx: Tx, userId: string, now: Date): Promise<readonly OwnSession[]>;
+
+  /**
+   * Revoca una sesion solo si es del usuario indicado. Devuelve cuantas.
+   *
+   * La pertenencia se verifica en el MISMO update y no con una consulta previa:
+   * asi no hay ventana entre comprobar y revocar, y el caso de uso no puede
+   * olvidarse de comprobar.
+   */
+  revokeOwnSession(tx: Tx, data: { userId: string; sessionId: string }): Promise<number>;
 
   touchSession(tx: Tx, sessionId: string): Promise<void>;
 

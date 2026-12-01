@@ -1,5 +1,6 @@
 import type { Tx } from '../../../shared/db/index.js';
 import type {
+  OwnSession,
   SessionRepository,
   UserForActivation,
   UserForLogin,
@@ -160,6 +161,41 @@ export class PrismaSessionRepository implements SessionRepository {
         id: { not: data.exceptSessionId },
         revokedAt: null,
       },
+      data: { revokedAt: new Date() },
+    });
+
+    return count;
+  }
+
+  async listActiveSessionsOf(
+    tx: Tx,
+    userId: string,
+    now: Date,
+  ): Promise<readonly OwnSession[]> {
+    return tx.userSession.findMany({
+      where: { userId, revokedAt: null, expiresAt: { gt: now } },
+      // La mas usada primero: es la que el usuario reconoce, y la que va a
+      // querer distinguir de las que no son suyas.
+      orderBy: [{ lastUsedAt: 'desc' }, { createdAt: 'desc' }],
+      select: {
+        id: true,
+        device: true,
+        lastUsedAt: true,
+        createdAt: true,
+        expiresAt: true,
+      },
+    });
+  }
+
+  async revokeOwnSession(
+    tx: Tx,
+    data: { userId: string; sessionId: string },
+  ): Promise<number> {
+    // El userId va en el WHERE: una sesion de otro usuario afecta 0 filas, y el
+    // caso de uso responde 404. Sin la condicion aca, cualquiera con una sesion
+    // podria cerrar las de sus companeros pasando un id.
+    const { count } = await tx.userSession.updateMany({
+      where: { id: data.sessionId, userId: data.userId, revokedAt: null },
       data: { revokedAt: new Date() },
     });
 

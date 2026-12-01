@@ -151,6 +151,35 @@ export class AuthController {
     };
   };
 
+  /** `GET /auth/sessions` — las sesiones propias que todavia sirven. */
+  listSessions: SessionHandler = async ({ tx, session }) => {
+    const data = await this.service.listOwnSessions(tx, {
+      userId: session.userId,
+      currentSessionId: session.id,
+    });
+
+    return {
+      status: 200,
+      body: { data },
+      // Sin cache: cerrar una sesion tiene que verse en la proxima carga.
+      beforeSend: (res) => {
+        res.setHeader('Cache-Control', 'no-store');
+      },
+    };
+  };
+
+  /** `DELETE /auth/sessions/:id` — cierra una sesion propia. */
+  closeSession: SessionHandler = async ({ req, tx, session }) => {
+    const params = req.params as { id: string };
+
+    await this.service.closeOwnSession(tx, {
+      userId: session.userId,
+      sessionId: params.id,
+    });
+
+    return { status: 204 };
+  };
+
   /** `GET /auth/me` — lo primero que pide el frontend. */
   me: SessionHandler = async ({ tx, session }) => {
     const me = await this.service.getMe(tx, session.userId);
