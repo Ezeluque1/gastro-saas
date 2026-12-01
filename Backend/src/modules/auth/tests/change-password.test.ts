@@ -256,7 +256,7 @@ describe('aviso por email', () => {
       hashPassword: () => Promise.resolve('hash-nuevo'),
     } as unknown as AuthCrypto;
 
-    return new AuthService(sessions, {} as never, crypto);
+    return new AuthService(sessions, {} as never, crypto, {} as never);
   }
 
   const base: UserForPasswordChange = {

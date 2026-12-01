@@ -44,6 +44,29 @@ export const changePasswordSchema = z.strictObject({
   newPassword: passwordSchema,
 });
 
+/**
+ * El email del pedido de recuperacion.
+ *
+ * Se normaliza a minusculas: el indice unico de la base esta sobre
+ * `lower(email)`, asi que `Ana@` y `ana@` son la misma cuenta y tienen que
+ * compartir tambien el contador del limite de pedidos.
+ */
+const resetEmailSchema = z.string().trim().toLowerCase().max(180).pipe(z.email());
+
+export const passwordResetRequestSchema = z.strictObject({
+  email: resetEmailSchema,
+});
+
+export const passwordResetConfirmSchema = z.strictObject({
+  email: resetEmailSchema,
+  // Exactamente seis digitos. Validar la FORMA no filtra nada (el largo del
+  // codigo es publico) y evita gastar un argon2 por cada basura que llegue.
+  code: z.string().regex(/^\d{6}$/, 'El codigo son seis digitos.'),
+  newPassword: passwordSchema,
+});
+
 export type ActivateInput = z.infer<typeof activateSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;
+export type PasswordResetRequestInput = z.infer<typeof passwordResetRequestSchema>;
+export type PasswordResetConfirmInput = z.infer<typeof passwordResetConfirmSchema>;

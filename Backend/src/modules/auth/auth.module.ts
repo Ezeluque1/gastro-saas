@@ -19,6 +19,7 @@ import { AuthService } from './application/auth.service.js';
 import { isSessionUsable } from './domain/session.js';
 import type { SessionRepository } from './domain/session.repository.js';
 import { PrismaMeRepository } from './infrastructure/prisma-me.repository.js';
+import { PrismaPasswordResetRepository } from './infrastructure/prisma-password-reset.repository.js';
 import { PrismaSessionRepository } from './infrastructure/prisma-session.repository.js';
 
 /**
@@ -59,14 +60,19 @@ function makeValidateSession(sessions: SessionRepository) {
 export function createAuthModule(): AuthModule {
   const sessions = new PrismaSessionRepository();
 
-  const service = new AuthService(sessions, new PrismaMeRepository(), {
-    hashPassword,
-    verifyPassword,
-    verifyAgainstDecoy,
-    needsRehash,
-    generateToken,
-    hashToken,
-  });
+  const service = new AuthService(
+    sessions,
+    new PrismaMeRepository(),
+    {
+      hashPassword,
+      verifyPassword,
+      verifyAgainstDecoy,
+      needsRehash,
+      generateToken,
+      hashToken,
+    },
+    new PrismaPasswordResetRepository(),
+  );
 
   const controller = new AuthController(service, new LoggingEmailSender());
   const validateSession = makeValidateSession(sessions);

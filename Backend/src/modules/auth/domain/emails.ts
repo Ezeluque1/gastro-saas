@@ -16,6 +16,33 @@ export interface EmailBody {
 }
 
 /**
+ * El codigo de recuperacion.
+ *
+ * Dice cuanto dura y que hacer si el pedido no fue suyo, porque un codigo que
+ * llega sin que lo hayan pedido es la senal de que alguien conoce el email del
+ * Dueno y esta intentando entrar.
+ */
+export function passwordResetCodeEmail(args: {
+  name: string;
+  tenantName: string;
+  code: string;
+  minutes: number;
+}): EmailBody {
+  return {
+    subject: `Tu codigo para recuperar la clave de ${args.tenantName}`,
+    text: [
+      `Hola ${args.name},`,
+      '',
+      `Tu codigo es: ${args.code}`,
+      '',
+      `Vence en ${String(args.minutes)} minutos y se puede usar una sola vez.`,
+      '',
+      'Si no pediste este codigo, ignoralo: tu clave sigue siendo la misma.',
+    ].join('\n'),
+  };
+}
+
+/**
  * Aviso de que la clave cambio.
  *
  * No es informativo nada mas: es la senal que le permite al Dueno darse cuenta

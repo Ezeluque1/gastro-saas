@@ -6,8 +6,15 @@ import {
 } from '../../../shared/errors/index.js';
 import { isPermission, resolveEffectivePermissions } from '../../users/index.js';
 import type { Permission, RoleAssignment } from '../../users/index.js';
-import { passwordChangedEmail } from '../domain/emails.js';
+import { passwordChangedEmail, passwordResetCodeEmail } from '../domain/emails.js';
 import type { MeRepository } from '../domain/me.repository.js';
+import {
+  RESET_CODE_TTL_SECONDS,
+  generateResetCode,
+  isResetCodeUsable,
+  resetCodeExpiresAt,
+} from '../domain/password-reset.js';
+import type { PasswordResetRepository } from '../domain/password-reset.repository.js';
 import { sessionTtlSeconds, tenantAllowsLogin } from '../domain/session.js';
 import type { SessionRepository } from '../domain/session.repository.js';
 
@@ -137,11 +144,43 @@ function claveActualIncorrecta(): ValidationError {
   );
 }
 
+/**
+ * El canje de un codigo de recuperacion.
+ *
+ * Es un resultado y no una excepcion a proposito: el fallo tiene que dejar el
+ * intento CONFIRMADO en la base, y lanzar un error revertiria la transaccion
+ * junto con el contador. El controller traduce `ok: false` a la respuesta con
+ * `problemResult`. Ver `shared/http/problem-result.ts`.
+ */
+export type ConfirmResetResult =
+  { readonly ok: true; readonly notice: PendingEmail | null } | { readonly ok: false };
+
+/**
+ * Un codigo que no sirve. SIEMPRE el mismo error.
+ *
+ * No se distingue inexistente, vencido, agotado ni incorrecto: cada distincion
+ * confirmaria que la cuenta existe, que es justo lo que el flujo de
+ * recuperacion no tiene que revelar.
+ */
+export function invalidResetCodeError(): ValidationError {
+  return new ValidationError(
+    [
+      {
+        pointer: '/code',
+        code: 'invalid_reset_code',
+        detail: 'El codigo no es valido o ya vencio.',
+      },
+    ],
+    'El codigo no es valido o ya vencio. Pedi uno nuevo.',
+  );
+}
+
 export class AuthService {
   constructor(
     private readonly sessions: SessionRepository,
     private readonly me: MeRepository,
     private readonly crypto: AuthCrypto,
+    private readonly resets: PasswordResetRepository,
   ) {}
 
   /**
@@ -343,6 +382,110 @@ export class AuthService {
         : null;
 
     return { revokedSessions, notice };
+  }
+
+  /**
+   * Emite un codigo de recuperacion para el Dueno.
+   *
+   * Devuelve `null` cuando no hay a quien mandarselo, y el controller responde
+   * 202 igual: el documento pide que la respuesta sea la MISMA exista o no la
+   * cuenta, asi que la diferencia no puede llegar al cliente ni como estado ni
+   * como cuerpo ni como demora. Por eso la rama vacia gasta el mismo tiempo que
+   * la otra, con el hash senuelo.
+   */
+  async requestPasswordReset(
+    tx: Tx,
+    input: { tenantId: string; email: string },
+    now = new Date(),
+  ): Promise<PendingEmail | null> {
+    const owner = await this.resets.findOwnerByEmail(tx, input.email);
+
+    if (owner === null) {
+      // El trabajo que se habria hecho: un hash de argon2. Sin esto, un email
+      // inexistente responderia notablemente mas rapido y se podria averiguar
+      // que direcciones son Duenos de un local.
+      await this.crypto.verifyAgainstDecoy(input.email);
+      return null;
+    }
+
+    const code = generateResetCode();
+
+    await this.resets.issueCode(tx, {
+      tenantId: input.tenantId,
+      userId: owner.id,
+      // argon2id y no SHA-256: seis digitos son un secreto de BAJA entropia,
+      // que es exactamente el caso que argon2 cubre. La fila se busca por
+      // usuario, no por el hash, asi que el hash lento no cuesta una busqueda.
+      codeHash: await this.crypto.hashPassword(code),
+      expiresAt: resetCodeExpiresAt(now),
+    });
+
+    return {
+      to: owner.email,
+      ...passwordResetCodeEmail({
+        name: owner.name,
+        tenantName: owner.tenantName,
+        code,
+        minutes: RESET_CODE_TTL_SECONDS / 60,
+      }),
+    };
+  }
+
+  /**
+   * Canjea el codigo y fija la clave nueva.
+   *
+   * Revoca TODAS las sesiones del usuario, incluida cualquiera que estuviera
+   * abierta: a diferencia del cambio de clave, aca quien opera no tiene una
+   * sesion que conservar, y si la tiene es sospechosa.
+   *
+   * Devuelve `ok: false` en vez de lanzar: el intento fallido tiene que quedar
+   * confirmado en la base.
+   */
+  async confirmPasswordReset(
+    tx: Tx,
+    input: { email: string; code: string; newPassword: string },
+    now = new Date(),
+  ): Promise<ConfirmResetResult> {
+    const owner = await this.resets.findOwnerByEmail(tx, input.email);
+
+    if (owner === null) {
+      await this.crypto.verifyAgainstDecoy(input.code);
+      return { ok: false };
+    }
+
+    const stored = await this.resets.findLatestCode(tx, owner.id);
+
+    if (stored === null || !isResetCodeUsable(stored, now)) {
+      await this.crypto.verifyAgainstDecoy(input.code);
+      return { ok: false };
+    }
+
+    const acierta = await this.crypto.verifyPassword(stored.codeHash, input.code);
+
+    if (!acierta) {
+      await this.resets.countFailedAttempt(tx, stored.id);
+      return { ok: false };
+    }
+
+    // Condicionado a que siga sin usar: dos canjes simultaneos con el mismo
+    // codigo no pueden pasar los dos.
+    const consumido = await this.resets.markUsed(tx, stored.id);
+    if (consumido === 0) return { ok: false };
+
+    await this.sessions.setPassword(tx, {
+      userId: owner.id,
+      passwordHash: await this.crypto.hashPassword(input.newPassword),
+    });
+
+    await this.sessions.revokeAllSessionsOf(tx, owner.id);
+
+    return {
+      ok: true,
+      notice: {
+        to: owner.email,
+        ...passwordChangedEmail({ name: owner.name, tenantName: owner.tenantName }),
+      },
+    };
   }
 
   /**

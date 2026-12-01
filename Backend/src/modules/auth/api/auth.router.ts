@@ -5,6 +5,8 @@ import {
   csrfGuard,
   loginRateLimitPerAccount,
   loginRateLimitPerIp,
+  passwordResetConfirmLimit,
+  passwordResetRequestLimit,
   sessionRoute,
   tenantFromSlug,
   tenantRoute,
@@ -14,7 +16,13 @@ import type { SessionHandler, SessionInfo } from '../../../shared/http/index.js'
 import { SESSION_COOKIE_NAME } from '../domain/session.js';
 
 import type { AuthController } from './auth.controller.js';
-import { activateSchema, changePasswordSchema, loginSchema } from './auth.schemas.js';
+import {
+  activateSchema,
+  changePasswordSchema,
+  loginSchema,
+  passwordResetConfirmSchema,
+  passwordResetRequestSchema,
+} from './auth.schemas.js';
 
 /**
  * Rutas de autenticacion, bajo `/l/:slug/api/v1/auth`.
@@ -75,6 +83,22 @@ export function authRouter(controller: AuthController, deps: AuthRouterDeps): Ro
     '/auth/change-password',
     validate({ body: changePasswordSchema }),
     protegida(controller.changePassword),
+  );
+
+  // El limite va DESPUES de validar, para que su contador se lleve por el email
+  // ya normalizado y no por lo que vino en el cuerpo.
+  local.post(
+    '/auth/password-reset/request',
+    validate({ body: passwordResetRequestSchema }),
+    passwordResetRequestLimit(),
+    tenantRoute(controller.requestPasswordReset),
+  );
+
+  local.post(
+    '/auth/password-reset/confirm',
+    validate({ body: passwordResetConfirmSchema }),
+    passwordResetConfirmLimit(),
+    tenantRoute(controller.confirmPasswordReset),
   );
 
   // tenantFromSlug resuelve el slug ANTES de cualquier handler: es lo que le da

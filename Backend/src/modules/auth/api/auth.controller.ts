@@ -1,10 +1,12 @@
 import {
   clearSessionCookie,
+  problemResult,
   setSessionCookie,
   tenantCookiePath,
 } from '../../../shared/http/index.js';
 import type { EmailSender } from '../../../shared/email/index.js';
 import type { SessionHandler, TenantHandler } from '../../../shared/http/index.js';
+import { invalidResetCodeError } from '../application/auth.service.js';
 import type { AuthService } from '../application/auth.service.js';
 import { SESSION_COOKIE_NAME } from '../domain/session.js';
 
@@ -105,6 +107,46 @@ export class AuthController {
       body: { revokedSessions: result.revokedSessions },
       // El aviso sale con la clave nueva ya confirmada: avisar de un cambio que
       // despues se revierte seria peor que no avisar.
+      ...(notice === null ? {} : { afterCommit: () => this.email.send(notice) }),
+    };
+  };
+
+  /** `POST /auth/password-reset/request` — emite el codigo de recuperacion. */
+  requestPasswordReset: TenantHandler = async ({ req, tx, tenant }) => {
+    const body = req.body as { email: string };
+
+    const mail = await this.service.requestPasswordReset(tx, {
+      tenantId: tenant.id,
+      email: body.email,
+    });
+
+    return {
+      // SIEMPRE 202 con el mismo mensaje, exista o no la cuenta. Es lo que
+      // evita usar este endpoint para averiguar que emails son Duenos.
+      status: 202,
+      body: {
+        message:
+          'Si el email corresponde a un Dueno de este local, te mandamos un codigo.',
+      },
+      ...(mail === null ? {} : { afterCommit: () => this.email.send(mail) }),
+    };
+  };
+
+  /** `POST /auth/password-reset/confirm` — canjea el codigo y fija la clave. */
+  confirmPasswordReset: TenantHandler = async ({ req, tx }) => {
+    const body = req.body as { email: string; code: string; newPassword: string };
+
+    const result = await this.service.confirmPasswordReset(tx, body);
+
+    // El error se DEVUELVE y no se lanza: lanzarlo revertiria la transaccion y
+    // con ella el intento fallido que se acaba de contar, con lo que el limite
+    // de cinco intentos no se aplicaria nunca.
+    if (!result.ok) return problemResult(req, invalidResetCodeError());
+
+    const notice = result.notice;
+
+    return {
+      status: 204,
       ...(notice === null ? {} : { afterCommit: () => this.email.send(notice) }),
     };
   };
