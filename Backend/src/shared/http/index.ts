@@ -11,6 +11,7 @@ export {
 export type { PasswordResetRateLimitOptions } from './password-reset-rate-limit.js';
 export { csrfGuard } from './csrf.js';
 export { problemResult } from './problem-result.js';
+export { tenantWriteGuard } from './tenant-write-guard.js';
 export { readCookie, setSessionCookie, clearSessionCookie } from './cookies.js';
 export type { SessionCookieOptions } from './cookies.js';
 export {

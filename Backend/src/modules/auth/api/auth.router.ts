@@ -10,6 +10,7 @@ import {
   sessionRoute,
   tenantFromSlug,
   tenantRoute,
+  tenantWriteGuard,
   validate,
 } from '../../../shared/http/index.js';
 import type { SessionHandler, SessionInfo } from '../../../shared/http/index.js';
@@ -62,8 +63,13 @@ export function authRouter(controller: AuthController, deps: AuthRouterDeps): Ro
   // atacante), asi que no es una ruta publica en el sentido de "sin verificar".
   local.use(csrfGuard());
 
+  // El unico endpoint de auth detras del guard de local suspendido: un local
+  // suspendido no incorpora usuarios nuevos. El resto queda exento a proposito
+  // (entrar, salir, cambiar la clave y cerrar sesiones tienen que seguir
+  // funcionando), y el detalle esta en shared/http/tenant-write-guard.ts.
   local.post(
     '/auth/activate',
+    tenantWriteGuard(),
     validate({ body: activateSchema }),
     tenantRoute(controller.activate),
   );

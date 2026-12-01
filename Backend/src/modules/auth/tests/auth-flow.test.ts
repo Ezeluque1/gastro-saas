@@ -504,4 +504,46 @@ describe('estado del local', () => {
     expect(me.status).toBe(200);
     expect(me.body.tenant.status).toBe('suspended');
   });
+  it('con el local suspendido no se puede activar una cuenta nueva', async () => {
+    const local = await nuevoLocal();
+
+    await withTenant(local.tenantId, async (tx) => {
+      await tx.$executeRaw`UPDATE tenants SET status = 'suspended'`;
+    });
+
+    const res = await escritura(request(app).post(`${local.base}/auth/activate`)).send({
+      token: local.activationToken,
+      password: CLAVE,
+    });
+
+    // Incorporar usuarios nuevos a un local suspendido es justo lo que la
+    // suspension evita. Es la unica ruta de auth detras del guard.
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('tenant_suspended');
+  });
+
+  it('con el local suspendido se puede cambiar la clave y cerrar sesiones', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+
+    await withTenant(local.tenantId, async (tx) => {
+      await tx.$executeRaw`UPDATE tenants SET status = 'suspended'`;
+    });
+
+    // Son escrituras tecnicas y no de negocio: bloquearlas dejaria al Dueno sin
+    // poder asegurar su cuenta ni llegar a los reportes que la suspension si le
+    // permite ver.
+    const cambio = await escritura(
+      request(app).post(`${local.base}/auth/change-password`),
+    )
+      .set('Cookie', cookie)
+      .send({ currentPassword: CLAVE, newPassword: 'otra-clave-bastante-mejor' });
+    expect(cambio.status, 'cambio de clave').toBe(200);
+
+    const salida = await escritura(request(app).post(`${local.base}/auth/logout`)).set(
+      'Cookie',
+      cookie,
+    );
+    expect(salida.status, 'logout').toBe(204);
+  });
 });
