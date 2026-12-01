@@ -70,7 +70,9 @@ Cada módulo tiene la misma estructura interna, en cuatro capas. El orden de las
 
 **Inyección de dependencias por constructor, sin contenedor.** Controllers, services y repositories son clases, y sus dependencias entran por el constructor con `private readonly` — siempre las **interfaces** de `domain/`, no las implementaciones. Ninguna clase instancia sus dependencias: eso pasa solo en `<módulo>.module.ts`, que es el único lugar que hace `new`. No se usa un contenedor de inyección: con un monolito modular y un solo desarrollador, la composición explícita se lee mejor y no agrega una pieza más que entender.
 
-**Dos restricciones que las hace cumplir el tipo, no un comentario.** Un controller **devuelve** `{ status, body, beforeSend }` y no escribe en `res`, porque el contexto no lo incluye: es lo que garantiza que la respuesta salga después del commit. Y un repository recibe la transacción por método y no por constructor, que es lo que mantiene una transacción por request.
+**Dos restricciones que las hace cumplir el tipo, no un comentario.** Un controller **devuelve** `{ status, body, beforeSend, afterCommit }` y no escribe en `res`, porque el contexto no lo incluye: es lo que garantiza que la respuesta salga después del commit. Y un repository recibe la transacción por método y no por constructor, que es lo que mantiene una transacción por request.
+
+`beforeSend` y `afterCommit` son los dos lugares donde van los efectos que **no** pueden pasar antes del commit. `beforeSend` corre con la transacción confirmada y justo antes de escribir la respuesta: cookies y cabeceras. `afterCommit` corre con la respuesta ya enviada: el envío de un email. Un error en `afterCommit` se registra y no se propaga, porque la operación ya está confirmada. Agregado en la fase 1.4, cuando el aviso de cambio de clave y el código de recuperación necesitaron salir después del commit: un código enviado por email cuya fila se revierte es un código que no sirve.
 
 **Hasta dónde llega el dominio.** `domain/` tiene tipos, reglas puras y puertos, no entidades con comportamiento rico ni *value objects* para cada campo. Este sistema es sobre todo datos y reglas transaccionales; un modelo de dominio completo agregaría capas de traducción sin resolver ningún problema que tengamos.
 
@@ -666,6 +668,9 @@ Si alguien usara la clave temporal antes que el empleado, tendría que fijar una
 
 - Pide el local y el email, y la respuesta es siempre la misma, exista o no la cuenta.
 - Recibe un código de 6 dígitos, de un solo uso, que vence a los 10 minutos, con máximo 5 intentos y límite de pedidos por hora.
+- El código se guarda con **argon2id** y no con SHA-256: seis dígitos son un secreto de baja entropía, que es el caso que argon2 cubre, y la fila se busca por usuario y no por el hash, así que el hash lento no encarece ninguna búsqueda.
+- El contador de intentos **tiene que quedar confirmado** aunque el canje responda un error. Si el error se lanzara, el incremento se iría con el rollback de la transacción de la request y el límite de cinco intentos no se aplicaría nunca, con lo que el millón de códigos posibles quedaría alcanzable dentro de los diez minutos de vida. Por eso el canje fallido **devuelve** el error en vez de lanzarlo (`shared/http/problem-result.ts`), con el mismo cuerpo `problem+json` que armaría el manejador central.
+- Hasta que haya dominio verificado (fase 8), el envío está detrás de una interfaz propia (`shared/email`) cuya implementación **registra el mensaje en el log y no lo envía**. El flujo completo se puede recorrer en desarrollo leyendo el log.
 - Su email se verifica en el alta, con el mismo link de activación.
 - Cualquier usuario con rol Dueño y email verificado puede hacerlo, por eso conviene tener dos Dueños por local.
 - Respaldo: si perdió el acceso a su email y no hay otro Dueño, lo resuelve el administrador de plataforma, después de confirmar su identidad por el contacto registrado en el alta.
@@ -711,6 +716,7 @@ Un local en pleno turno no puede quedar trabado.
 - **Bot de WhatsApp:** el webhook siempre responde 200 a Meta (si no, Meta reintenta y puede deshabilitarlo). Guarda el mensaje, no crea pedidos y no genera alertas en recepción. Responde con un mensaje fijo, una sola vez por conversación cada 24 horas: el mismo texto que ya manda cuando el local está cerrado, sin revelar el motivo. Con el local en mora funciona con normalidad; con el local cancelado no responde y se recomienda desconectar su número. Según lo indicado, Meta da 1.000 mensajes de servicio gratis al mes por número y cobra desde el 1.001: confirmar la tarifa vigente antes de fijar el precio del SaaS.
 - **Sesiones:** como cada request valida la sesión en la base, suspender el local revoca al instante las sesiones de los roles que pierden el acceso. El Dueño y el Encargado conservan la suya, en solo lectura.
 - **Quién lo cambia:** en el MVP, el administrador a mano desde el script o el panel. No hay cobro automático todavía, así que no hace falta un proceso que suspenda por fecha.
+- **Qué bloquea el middleware, y qué no (decidido al implementar la fase 1.4).** `tenantWriteGuard()` responde 403 `tenant_suspended` a todo método que no sea `GET`, `HEAD` u `OPTIONS`. Las rutas de autenticación quedan **exentas**, con una excepción: `POST /auth/activate` sí se bloquea, porque incorporar usuarios nuevos a un local suspendido es justo lo que la suspensión evita. Entrar, salir, cambiar la clave y cerrar sesiones siguen funcionando: son escrituras técnicas y no de negocio, y bloquearlas dejaría al Dueño sin poder asegurar su cuenta ni llegar a los reportes que la suspensión sí le permite ver. La otra mitad del estado suspendido — que solo el Dueño y el Encargado puedan **leer** — es una decisión por rol, necesita los roles en el contexto de la sesión y va con `puede()` en la fase 2.
 
 ## API
 
@@ -856,16 +862,16 @@ Esta sección lista los endpoints de cada módulo. Las rutas son relativas a `/l
 | Endpoint | Permiso | Notas |
 | --- | --- | --- |
 | `POST /auth/login` | Público | `{ login, password }`. Crea la sesión y fija la cookie. Con límite de intentos por (local, usuario) y por IP. Si la clave es temporal, la respuesta trae `mustChangePassword: true`. |
-| `POST /auth/activate` | Público | `{ token, password }`. Activa al primer Dueño con el link de un solo uso. |
+| `POST /auth/activate` | Público | `{ token, password }`. Activa al primer Dueño con el link de un solo uso. Es el único endpoint de autenticación detrás del bloqueo por local suspendido: un local suspendido no incorpora usuarios nuevos. |
 | `POST /auth/logout` | Sesión | Revoca la sesión actual y borra la cookie. |
 | `GET /auth/me` | Sesión | Usuario, sucursales con su rol, permisos efectivos por sucursal, estado del local y zona horaria. Es lo primero que pide el frontend. |
-| `POST /auth/change-password` | Sesión | `{ currentPassword, newPassword }`. Revoca las demás sesiones del usuario. |
-| `POST /auth/password-reset/request` | Público | `{ email }`, solo para el Dueño. Siempre 202 con el mismo mensaje, exista o no el email. |
-| `POST /auth/password-reset/confirm` | Público | `{ token, newPassword }`. Revoca todas las sesiones del usuario. |
+| `POST /auth/change-password` | Sesión | `{ currentPassword, newPassword }`. Revoca las demás sesiones del usuario y conserva la actual. Devuelve `{ revokedSessions }`. Una clave actual incorrecta responde 400 `validation_error` con el error en `/currentPassword`, no 401: el usuario ya tiene sesión válida y un 401 lo mandaría al login en el medio del cambio. |
+| `POST /auth/password-reset/request` | Público | `{ email }`, solo para el Dueño con email verificado. Siempre 202 con el mismo mensaje, exista o no el email. Emite un código de 6 dígitos e invalida el anterior sin usar. Con límite de pedidos por hora por (local, email). |
+| `POST /auth/password-reset/confirm` | Público | `{ email, code, newPassword }`. Revoca todas las sesiones del usuario. El `code` son los 6 dígitos del email; el `email` va porque 6 dígitos solos no identifican a un usuario. Todo fallo (código inexistente, vencido, con los intentos agotados, ya usado, incorrecto, o email que no es de un Dueño) devuelve el MISMO 400 `validation_error` en `/code`. **Decidido al implementar la fase 1.4:** la primera versión de esta tabla pedía `{ token, newPassword }`, lo que contradecía la sección “Recuperación de contraseña” (código de 6 dígitos, 5 intentos) y dejaba sin uso la columna `attempts`. Gana el código. |
 | `POST /auth/email-change/request` | Sesión (Dueño) | `{ newEmail, currentPassword }`. Envía la verificación a la dirección nueva. |
 | `POST /auth/email-change/confirm` | Sesión (Dueño) | `{ token }`. |
-| `GET /auth/sessions` | Sesión | Sesiones activas propias, con dispositivo y último uso. |
-| `DELETE /auth/sessions/{id}` | Sesión | Cierra una sesión propia. |
+| `GET /auth/sessions` | Sesión | Sesiones activas propias en `{ data: [...] }`, cada una con `id`, `device`, `lastUsedAt`, `createdAt`, `expiresAt` y `current`. Nunca el hash del token. |
+| `DELETE /auth/sessions/{id}` | Sesión | Cierra una sesión propia. 204. La sesión de otro usuario, una que no existe y una propia ya cerrada devuelven el mismo 404: igual que con RLS, no se puede averiguar qué sesiones existen, así que **no es idempotente a propósito**. |
 | `GET /l/{slug}/support/enter?code=...` | Público, con código | Fuera de `/api/v1`. Página de confirmación sin efectos: muestra el local, el motivo y la duración, con el botón "Entrar en modo soporte". Responde con Referrer-Policy: no-referrer y Cache-Control: no-store. |
 | `POST /l/{slug}/support/enter` | Público, con código | Fuera de `/api/v1`. Recibe el código en el cuerpo, lo canjea (un solo uso, vale unos 60 segundos), crea la sesión de soporte y redirige al local. Verifica que el Origin sea app.\<dominio>. Responde 422 `support_code_invalid` si el código no existe, ya se usó o venció (es el mismo error en los tres casos). |
 | `POST /support/exit` | Sesión de soporte | Cierra la sesión de soporte antes de que venza. Es el único método distinto de GET que acepta una sesión de soporte. |
