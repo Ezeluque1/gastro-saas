@@ -76,6 +76,16 @@ describe('contrasenas', () => {
   it('el senuelo siempre da false y gasta tiempo parecido', async () => {
     const hash = await hashPassword('una-clave-decente');
 
+    // Se "calienta" el senuelo antes de medir. La primera llamada calcula el
+    // hash senuelo (perezoso), asi que cuesta hash + verify, mas o menos el
+    // doble que un verify suelto. Eso falseaba la medicion: el ratio daba 2
+    // por esa unica llamada, no porque el senuelo sea mas lento.
+    //
+    // Lo que importa en produccion es el estado estable: despues del primer
+    // login el senuelo ya esta calculado, y es ahi donde el tiempo no tiene que
+    // distinguir un usuario inexistente de una clave incorrecta.
+    await verifyAgainstDecoy('calentando');
+
     const t0 = performance.now();
     await verifyPassword(hash, 'incorrecta');
     const conHashReal = performance.now() - t0;
@@ -87,8 +97,9 @@ describe('contrasenas', () => {
     expect(resultado).toBe(false);
 
     // No se mide una igualdad exacta: en una maquina compartida el ruido es
-    // grande. Lo que se verifica es el orden de magnitud, que es lo que haria
-    // distinguible un usuario inexistente de una clave incorrecta.
+    // grande, y una asercion de tiempo demasiado ajustada se vuelve una prueba
+    // que falla sola en CI. Lo que se verifica es el orden de magnitud, que es
+    // lo que haria distinguible un usuario inexistente de una clave incorrecta.
     const mayor = Math.max(conHashReal, conSenuelo);
     const menor = Math.min(conHashReal, conSenuelo);
     expect(mayor / Math.max(menor, 1)).toBeLessThan(10);
