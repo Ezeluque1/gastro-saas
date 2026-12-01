@@ -169,9 +169,9 @@ datos.
 
 **Dos restricciones que el tipo hace cumplir, no un comentario:**
 
-- Un controller **devuelve** `{ status, body, beforeSend }`; no escribe en
-  `res`, porque el contexto no lo incluye. Es lo que garantiza que la respuesta
-  salga **después** del commit (ver `46efbe6`).
+- Un controller **devuelve** `{ status, body, beforeSend, afterCommit }`; no
+  escribe en `res`, porque el contexto no lo incluye. Es lo que garantiza que la
+  respuesta salga **después** del commit (ver `46efbe6`).
 - Un repository recibe la transacción **por método**, no por constructor. Eso es
   lo que mantiene una transacción por request.
 
@@ -222,8 +222,8 @@ Tres detalles que son fáciles de pasar por alto y están cubiertos por pruebas:
 **Una transacción por request, y la respuesta después del commit.** El
 contexto de ruta (`shared/http/route-context.ts`) es un envoltorio del handler y
 no un middleware, porque las transacciones de Prisma viven en un callback. El
-handler **devuelve** `{ status, body, beforeSend }` y el envoltorio escribe la
-respuesta recién con la transacción confirmada.
+handler **devuelve** `{ status, body, beforeSend, afterCommit }` y el envoltorio
+escribe la respuesta recién con la transacción confirmada.
 
 No es estilo: la primera versión pasaba `res` al handler y la respuesta salía
 antes del commit, así que el cliente recibía un `200` y su cookie de sesión
@@ -235,6 +235,73 @@ dependía del tiempo.
 **CSRF.** `Sec-Fetch-Site` como señal principal y comparación exacta de `Origin`
 como respaldo, en todas las escrituras **incluido el login** (existe el CSRF de
 login). Sin ninguna de las dos señales, se rechaza.
+
+**Los dos lugares para los efectos que no pueden pasar antes del commit.**
+`beforeSend` corre con la transacción confirmada y justo antes de escribir la
+respuesta: cookies y cabeceras. `afterCommit` corre con la respuesta ya enviada:
+el envío de un email. Un error en `afterCommit` se registra y **no** se propaga,
+porque la operación ya está confirmada y propagarlo solo lograría un
+`ERR_HTTP_HEADERS_SENT` encima del problema real. No se usa el bus de
+`shared/events` para esto: ese bus es explícitamente para lo que _no_ es esencial
+a la operación (impresión, avisos), y acá el email es la única forma de completar
+el flujo de recuperación.
+
+**Un error que se devuelve en vez de lanzarse.** Lanzar un error aborta la
+transacción de la request, y eso es lo correcto casi siempre. La excepción es
+cuando lo que falla **tiene que dejar rastro escrito**: el canje del código de
+recuperación suma un intento fallido, y si el error se lanzara ese incremento se
+iría con el rollback y el límite de cinco intentos no se aplicaría nunca, con lo
+que el millón de códigos posibles quedaría alcanzable dentro de los diez minutos
+de vida del código. `problemResult(req, error)`
+(`shared/http/problem-result.ts`) devuelve el error como resultado, con el mismo
+cuerpo `problem+json` que armaría el manejador central — misma forma, mismo
+`code`, mismo `requestId`, mismo content-type. Es la excepción, no el camino
+normal.
+
+**Ciclo de vida de la clave.** `POST /auth/change-password` pide la clave actual
+para cualquier rol, apaga `must_change_password` y `password_expires_at`, y
+revoca **las demás** sesiones conservando la actual. El restablecimiento por
+email revoca **todas**, que es la diferencia que marca el documento. Una clave
+actual incorrecta responde `400 validation_error` en `/currentPassword` y no un
+401: el usuario ya tiene sesión válida y un 401 lo mandaría al login en el medio
+del cambio.
+
+**Recuperación del Dueño por código.** `POST /auth/password-reset/request`
+responde **siempre** 202 con el mismo cuerpo, exista o no la cuenta, y la rama
+que no encuentra usuario gasta el mismo tiempo (hash señuelo). Emite seis
+dígitos con `randomInt` y guarda el hash con **argon2id**: seis dígitos son un
+secreto de baja entropía, que es el caso que argon2 cubre, y la fila se busca
+por usuario y no por el hash, así que el hash lento no encarece ninguna
+búsqueda. Solo para usuarios activos, con rol de plantilla `owner` y email
+verificado.
+
+La entropía no es la defensa — un millón de combinaciones no alcanza. Lo son los
+tres límites: diez minutos de vida, cinco intentos por código y tope de pedidos
+y de canjes por hora. Y todo fallo del canje devuelve el **mismo** error, sin
+distinguir inexistente, vencido, agotado, ya usado ni incorrecto: cada
+distinción confirmaría que la cuenta existe.
+
+**Email.** `src/shared/email/` es la única salida, detrás de una interfaz propia.
+La implementación cableada hoy **registra el mensaje en el log y no lo envía**:
+mandar de verdad necesita dominio verificado, que llega con la Fase 8. El flujo
+de recuperación se puede recorrer entero leyendo el log. No hay dependencia de
+Resend instalada.
+
+**Sesiones propias.** `GET /auth/sessions` lista las que todavía sirven con
+dispositivo, último uso y `current`; nunca el hash del token.
+`DELETE /auth/sessions/{id}` cierra una. La sesión de otro usuario, una que no
+existe y una propia ya cerrada dan el **mismo** 404 — no es idempotente a
+propósito, y así las tres situaciones son indistinguibles. La pertenencia se
+verifica en el mismo `UPDATE` que revoca, no con una consulta previa.
+
+**Local suspendido.** `tenantWriteGuard()` responde `403 tenant_suspended` a todo
+método que no sea `GET`, `HEAD` u `OPTIONS`. Suspender no corta el acceso, lo
+congela: el Dueño y el Encargado siguen entrando a leer reportes y exportar. Hoy
+lo monta `POST /auth/activate` y nada más — un local suspendido no incorpora
+usuarios nuevos — y el resto de `auth` queda exento a propósito, porque entrar,
+salir, cambiar la clave y cerrar sesiones son escrituras técnicas y no de
+negocio. El primer módulo con escrituras de negocio (Fase 2) lo monta detrás de
+`tenantFromSlug`.
 
 **Monitoreo.** `src/shared/monitoring/` es la única salida hacia Better Stack,
 con el SDK compatible con Sentry: cambiar de proveedor es cambiar el DSN. Sin
@@ -276,6 +343,38 @@ ni `domain/` porque no tiene lógica ni datos propios.
 Ninguno bloquea el desarrollo. El paso a paso está en
 [`../docs/pendientes-fase-0.md`](../docs/pendientes-fase-0.md).
 
+- **Bug: un `POST` sin cuerpo que declara `Content-Type: application/json` da 415.** Encontrado al verificar la fase 1.4 a mano, con `curl -X POST
+/auth/logout -H Content-Type:application/json` y sin `-d`. `jsonOnly()`
+  contempla el `POST` sin cuerpo **y sin** `Content-Type`, pero cuando la
+  cabecera está y el cuerpo no, `req.is('application/json')` devuelve `null` —
+  Express responde eso cuando la request no tiene cuerpo — y el middleware lo
+  trata como tipo no soportado. Importa porque es exactamente lo que manda
+  `fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' } })`
+  sin `body`, que es una llamada de frontend realista para `logout`. No se
+  corrigió acá para no mezclar un arreglo con la fase; es anterior a 1.4 (viene
+  de `jsonOnly`, Fase 0). Las pruebas no lo detectan porque supertest manda
+  `Content-Length: 0`, y con eso `req.is()` sí responde.
+- **Envío real de email.** `shared/email` registra en el log en vez de enviar.
+  Conectar Resend necesita dominio verificado y es Fase 8. Hasta entonces, el
+  Dueño no puede recuperar su clave sin que alguien le lea el log: es la
+  limitación más visible de lo que hay hoy.
+- **Cambio de email del Dueño.** `POST /auth/email-change/request` y
+  `/confirm` están en el documento y no implementados: son otro flujo de
+  verificación por email completo, y sin envío real no se pueden probar de
+  punta a punta. Van con el envío.
+- **Claves temporales.** `must_change_password` y `password_expires_at` ya se
+  respetan en el login y se apagan al cambiar la clave, pero nada las **genera**
+  todavía: eso nace con `POST /users` y el restablecimiento que hace el
+  Encargado, en la Fase 2.
+- **Lectura por rol con el local suspendido.** El documento pide que solo entren
+  el Dueño y el Encargado. Hoy se bloquean las escrituras y nada más: la parte
+  de lectura es una decisión por rol, necesita los roles en el contexto de la
+  sesión y va con `puede()` en la Fase 2. No cambia nada en la práctica porque
+  todavía no hay rutas de lectura de negocio.
+- **Límites en memoria.** Los de login y de recuperación de clave viven en el
+  proceso. Alcanza porque el MVP corre **una** instancia; con varias, cada
+  límite se multiplica por la cantidad de instancias y hay que moverlos a la
+  base o a un almacén compartido.
 - **Node 24.** El documento fija Node 24 (LTS activa); la máquina de desarrollo
   tiene 22.19. Prisma 7 pide 20.19 como mínimo y Express 5 pide 18, así que
   todo funciona, y el `Dockerfile` y el CI ya usan Node 24. Es una diferencia

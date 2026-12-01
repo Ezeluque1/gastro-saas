@@ -2,6 +2,8 @@ import type { Request, RequestHandler, Response } from 'express';
 
 import { withTenant, type Tx } from '../db/index.js';
 import { NotFoundError, UnauthenticatedError } from '../errors/index.js';
+import { logger } from '../logger/index.js';
+import { captureError } from '../monitoring/index.js';
 
 import { readCookie } from './cookies.js';
 
@@ -60,6 +62,22 @@ export interface RouteResult {
    * despues se revierte.
    */
   readonly beforeSend?: (res: Response) => void;
+  /**
+   * Efecto externo que tiene que pasar DESPUES del commit: mandar un email,
+   * avisar a un servicio.
+   *
+   * Existe por la misma razon que `beforeSend`: un codigo de recuperacion
+   * enviado por email cuya fila se revierte es un codigo que no sirve. Corre
+   * cuando la transaccion ya se confirmo y la respuesta ya salio, asi que no
+   * suma latencia a la request.
+   *
+   * Si falla, se registra y NO se propaga: la operacion ya esta confirmada y un
+   * email que no salio no la puede voltear. Es la misma regla que el bus de
+   * `shared/events`; no se usa ese bus porque es explicitamente para lo que no
+   * es esencial a la operacion, y aca el email es la unica forma de completar
+   * el flujo.
+   */
+  readonly afterCommit?: () => void | Promise<void>;
 }
 
 export interface TenantContext {
@@ -145,10 +163,31 @@ function send(res: Response, result: RouteResult): void {
 
   if (result.body === undefined) {
     res.status(result.status).end();
-    return;
+  } else {
+    res.status(result.status).json(result.body);
   }
 
-  res.status(result.status).json(result.body);
+  runAfterCommit(result);
+}
+
+/**
+ * Dispara el efecto externo con la respuesta ya enviada.
+ *
+ * Su error se registra y se manda al monitoreo, pero muere aca: la transaccion
+ * ya se confirmo y la respuesta ya salio, asi que propagarlo solo lograria un
+ * `ERR_HTTP_HEADERS_SENT` encima del problema real.
+ */
+function runAfterCommit(result: RouteResult): void {
+  if (result.afterCommit === undefined) return;
+
+  void (async () => {
+    try {
+      await result.afterCommit?.();
+    } catch (error) {
+      logger.error({ err: error }, 'Fallo un efecto posterior al commit');
+      captureError(error);
+    }
+  })();
 }
 
 /**

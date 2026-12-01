@@ -4,7 +4,14 @@ export { jsonOnly } from './json-only.js';
 export { generalRateLimit } from './rate-limit.js';
 export { loginRateLimitPerAccount, loginRateLimitPerIp } from './login-rate-limit.js';
 export type { LoginRateLimitOptions } from './login-rate-limit.js';
+export {
+  passwordResetRequestLimit,
+  passwordResetConfirmLimit,
+} from './password-reset-rate-limit.js';
+export type { PasswordResetRateLimitOptions } from './password-reset-rate-limit.js';
 export { csrfGuard } from './csrf.js';
+export { problemResult } from './problem-result.js';
+export { tenantWriteGuard } from './tenant-write-guard.js';
 export { readCookie, setSessionCookie, clearSessionCookie } from './cookies.js';
 export type { SessionCookieOptions } from './cookies.js';
 export {

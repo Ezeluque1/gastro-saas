@@ -1,12 +1,21 @@
 import type { Tx } from '../../../shared/db/index.js';
 import {
   InvalidCredentialsError,
+  NotFoundError,
   UnauthenticatedError,
   ValidationError,
 } from '../../../shared/errors/index.js';
 import { isPermission, resolveEffectivePermissions } from '../../users/index.js';
 import type { Permission, RoleAssignment } from '../../users/index.js';
+import { passwordChangedEmail, passwordResetCodeEmail } from '../domain/emails.js';
 import type { MeRepository } from '../domain/me.repository.js';
+import {
+  RESET_CODE_TTL_SECONDS,
+  generateResetCode,
+  isResetCodeUsable,
+  resetCodeExpiresAt,
+} from '../domain/password-reset.js';
+import type { PasswordResetRepository } from '../domain/password-reset.repository.js';
 import { sessionTtlSeconds, tenantAllowsLogin } from '../domain/session.js';
 import type { SessionRepository } from '../domain/session.repository.js';
 
@@ -96,11 +105,95 @@ function tokenInvalido(): ValidationError {
   );
 }
 
+/**
+ * Lo que hay que mandar por email una vez confirmada la transaccion.
+ *
+ * El caso de uso NO manda el email: devuelve lo que habria que mandar y el
+ * controller lo dispara en `afterCommit`. Asi el service no depende del
+ * transporte y un aviso nunca sale por una operacion que se revirtio.
+ */
+export interface PendingEmail {
+  readonly to: string;
+  readonly subject: string;
+  readonly text: string;
+}
+
+export interface ChangePasswordResult {
+  /** Cuantas sesiones se cerraron, sin contar la actual. */
+  readonly revokedSessions: number;
+  /** `null` si el usuario no tiene email verificado: no se le avisa a nadie. */
+  readonly notice: PendingEmail | null;
+}
+
+/**
+ * La clave actual no coincide.
+ *
+ * Es un 400 de campo y no un 401: el usuario YA tiene sesion valida, y un 401
+ * lo mandaria de vuelta al login en el medio de un cambio de clave. Tampoco
+ * filtra nada, porque se esta verificando contra si mismo.
+ */
+function claveActualIncorrecta(): ValidationError {
+  return new ValidationError(
+    [
+      {
+        pointer: '/currentPassword',
+        code: 'invalid_current_password',
+        detail: 'La contrasena actual no es correcta.',
+      },
+    ],
+    'La contrasena actual no es correcta.',
+  );
+}
+
+/**
+ * El canje de un codigo de recuperacion.
+ *
+ * Es un resultado y no una excepcion a proposito: el fallo tiene que dejar el
+ * intento CONFIRMADO en la base, y lanzar un error revertiria la transaccion
+ * junto con el contador. El controller traduce `ok: false` a la respuesta con
+ * `problemResult`. Ver `shared/http/problem-result.ts`.
+ */
+export type ConfirmResetResult =
+  { readonly ok: true; readonly notice: PendingEmail | null } | { readonly ok: false };
+
+/**
+ * Un codigo que no sirve. SIEMPRE el mismo error.
+ *
+ * No se distingue inexistente, vencido, agotado ni incorrecto: cada distincion
+ * confirmaria que la cuenta existe, que es justo lo que el flujo de
+ * recuperacion no tiene que revelar.
+ */
+export function invalidResetCodeError(): ValidationError {
+  return new ValidationError(
+    [
+      {
+        pointer: '/code',
+        code: 'invalid_reset_code',
+        detail: 'El codigo no es valido o ya vencio.',
+      },
+    ],
+    'El codigo no es valido o ya vencio. Pedi uno nuevo.',
+  );
+}
+
+/** Una sesion propia tal como la ve el usuario. */
+export interface OwnSessionView {
+  readonly id: string;
+  /** Lo que dijo el navegador. Nunca una IP. */
+  readonly device: string | null;
+  readonly lastUsedAt: string | null;
+  readonly createdAt: string;
+  readonly expiresAt: string;
+  /** La sesion desde la que se esta mirando: no se la cierra por error. */
+  readonly current: boolean;
+}
+
 export class AuthService {
   constructor(
     private readonly sessions: SessionRepository,
     private readonly me: MeRepository,
     private readonly crypto: AuthCrypto,
+    private readonly resets: PasswordResetRepository,
   ) {}
 
   /**
@@ -237,6 +330,223 @@ export class AuthService {
    */
   async logout(tx: Tx, sessionId: string): Promise<void> {
     await this.sessions.revokeSession(tx, sessionId);
+  }
+
+  /**
+   * Cambia la clave del usuario que esta logueado.
+   *
+   * Pide la clave actual para cualquier rol, como fija el documento: una sesion
+   * robada no alcanza para quedarse con la cuenta.
+   *
+   * Cierra las DEMAS sesiones y conserva la actual. Importa por las sesiones
+   * largas del repartidor: si cambiar la clave cerrara tambien la propia, el
+   * usuario terminaria afuera justo despues de asegurar su cuenta.
+   */
+  async changePassword(
+    tx: Tx,
+    input: {
+      userId: string;
+      sessionId: string;
+      currentPassword: string;
+      newPassword: string;
+    },
+  ): Promise<ChangePasswordResult> {
+    const user = await this.sessions.findUserById(tx, input.userId);
+
+    // La sesion era valida pero el usuario ya no esta, igual que en getMe().
+    if (user?.passwordHash == null) throw new UnauthenticatedError();
+
+    const ok = await this.crypto.verifyPassword(user.passwordHash, input.currentPassword);
+    if (!ok) throw claveActualIncorrecta();
+
+    // Repetir la misma clave no es un cambio: dejarlo pasar daria una
+    // confirmacion falsa de que la cuenta quedo mas segura.
+    if (input.currentPassword === input.newPassword) {
+      throw new ValidationError(
+        [
+          {
+            pointer: '/newPassword',
+            code: 'same_password',
+            detail: 'La clave nueva tiene que ser distinta de la actual.',
+          },
+        ],
+        'Elegi una clave distinta de la que tenias.',
+      );
+    }
+
+    await this.sessions.setPassword(tx, {
+      userId: user.id,
+      passwordHash: await this.crypto.hashPassword(input.newPassword),
+    });
+
+    const revokedSessions = await this.sessions.revokeOtherSessionsOf(tx, {
+      userId: user.id,
+      exceptSessionId: input.sessionId,
+    });
+
+    // El aviso se manda incluso cuando el cambio fue legitimo: es la senal que
+    // le permite al Dueno enterarse si no fue el.
+    const notice =
+      user.email !== null && user.emailVerified
+        ? {
+            to: user.email,
+            ...passwordChangedEmail({ name: user.name, tenantName: user.tenantName }),
+          }
+        : null;
+
+    return { revokedSessions, notice };
+  }
+
+  /**
+   * Emite un codigo de recuperacion para el Dueno.
+   *
+   * Devuelve `null` cuando no hay a quien mandarselo, y el controller responde
+   * 202 igual: el documento pide que la respuesta sea la MISMA exista o no la
+   * cuenta, asi que la diferencia no puede llegar al cliente ni como estado ni
+   * como cuerpo ni como demora. Por eso la rama vacia gasta el mismo tiempo que
+   * la otra, con el hash senuelo.
+   */
+  async requestPasswordReset(
+    tx: Tx,
+    input: { tenantId: string; email: string },
+    now = new Date(),
+  ): Promise<PendingEmail | null> {
+    const owner = await this.resets.findOwnerByEmail(tx, input.email);
+
+    if (owner === null) {
+      // El trabajo que se habria hecho: un hash de argon2. Sin esto, un email
+      // inexistente responderia notablemente mas rapido y se podria averiguar
+      // que direcciones son Duenos de un local.
+      await this.crypto.verifyAgainstDecoy(input.email);
+      return null;
+    }
+
+    const code = generateResetCode();
+
+    await this.resets.issueCode(tx, {
+      tenantId: input.tenantId,
+      userId: owner.id,
+      // argon2id y no SHA-256: seis digitos son un secreto de BAJA entropia,
+      // que es exactamente el caso que argon2 cubre. La fila se busca por
+      // usuario, no por el hash, asi que el hash lento no cuesta una busqueda.
+      codeHash: await this.crypto.hashPassword(code),
+      expiresAt: resetCodeExpiresAt(now),
+    });
+
+    return {
+      to: owner.email,
+      ...passwordResetCodeEmail({
+        name: owner.name,
+        tenantName: owner.tenantName,
+        code,
+        minutes: RESET_CODE_TTL_SECONDS / 60,
+      }),
+    };
+  }
+
+  /**
+   * Canjea el codigo y fija la clave nueva.
+   *
+   * Revoca TODAS las sesiones del usuario, incluida cualquiera que estuviera
+   * abierta: a diferencia del cambio de clave, aca quien opera no tiene una
+   * sesion que conservar, y si la tiene es sospechosa.
+   *
+   * Devuelve `ok: false` en vez de lanzar: el intento fallido tiene que quedar
+   * confirmado en la base.
+   */
+  async confirmPasswordReset(
+    tx: Tx,
+    input: { email: string; code: string; newPassword: string },
+    now = new Date(),
+  ): Promise<ConfirmResetResult> {
+    const owner = await this.resets.findOwnerByEmail(tx, input.email);
+
+    if (owner === null) {
+      await this.crypto.verifyAgainstDecoy(input.code);
+      return { ok: false };
+    }
+
+    const stored = await this.resets.findLatestCode(tx, owner.id);
+
+    if (stored === null || !isResetCodeUsable(stored, now)) {
+      await this.crypto.verifyAgainstDecoy(input.code);
+      return { ok: false };
+    }
+
+    const acierta = await this.crypto.verifyPassword(stored.codeHash, input.code);
+
+    if (!acierta) {
+      await this.resets.countFailedAttempt(tx, stored.id);
+      return { ok: false };
+    }
+
+    // Condicionado a que siga sin usar: dos canjes simultaneos con el mismo
+    // codigo no pueden pasar los dos.
+    const consumido = await this.resets.markUsed(tx, stored.id);
+    if (consumido === 0) return { ok: false };
+
+    await this.sessions.setPassword(tx, {
+      userId: owner.id,
+      passwordHash: await this.crypto.hashPassword(input.newPassword),
+    });
+
+    await this.sessions.revokeAllSessionsOf(tx, owner.id);
+
+    return {
+      ok: true,
+      notice: {
+        to: owner.email,
+        ...passwordChangedEmail({ name: owner.name, tenantName: owner.tenantName }),
+      },
+    };
+  }
+
+  /**
+   * Las sesiones propias que todavia sirven.
+   *
+   * Marca cual es la actual para que el frontend no le ofrezca cerrarla como si
+   * fuera una mas, y para que el usuario pueda reconocer las que NO son suyas,
+   * que es el motivo por el que existe esta pantalla.
+   *
+   * Nunca sale el hash del token: con esto se reconocen y se cierran sesiones,
+   * no se opera con ellas.
+   */
+  async listOwnSessions(
+    tx: Tx,
+    input: { userId: string; currentSessionId: string },
+    now = new Date(),
+  ): Promise<readonly OwnSessionView[]> {
+    const sessions = await this.sessions.listActiveSessionsOf(tx, input.userId, now);
+
+    return sessions.map((s) => ({
+      id: s.id,
+      device: s.device,
+      lastUsedAt: s.lastUsedAt?.toISOString() ?? null,
+      createdAt: s.createdAt.toISOString(),
+      expiresAt: s.expiresAt.toISOString(),
+      current: s.id === input.currentSessionId,
+    }));
+  }
+
+  /**
+   * Cierra una sesion propia.
+   *
+   * Una sesion de otro usuario responde 404, no 403: igual que con RLS, no se
+   * puede averiguar que sesiones existen. Una sesion propia ya cerrada tambien
+   * da 404, y eso es deliberado — hace que las dos situaciones sean
+   * indistinguibles, y un recurso que ya no esta es justo lo que un 404
+   * describe.
+   */
+  async closeOwnSession(
+    tx: Tx,
+    input: { userId: string; sessionId: string },
+  ): Promise<void> {
+    const cerradas = await this.sessions.revokeOwnSession(tx, {
+      userId: input.userId,
+      sessionId: input.sessionId,
+    });
+
+    if (cerradas === 0) throw new NotFoundError('Esa sesion no existe.');
   }
 
   /**
