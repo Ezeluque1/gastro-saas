@@ -113,7 +113,7 @@ async function main(): Promise<void> {
   }
 
   const input = parsed.data;
-  const result = await platformModule.createTenant(input);
+  const result = await platformModule.service.createTenant(input);
 
   if (result.alreadyExisted) {
     // Idempotente: no es un error, es el resultado correcto de correrlo dos

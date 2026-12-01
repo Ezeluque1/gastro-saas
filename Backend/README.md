@@ -126,31 +126,59 @@ nunca por `detail`. Dentro de `v1` los códigos no se renombran. Un error
 inesperado es `500 internal_error` sin stack ni SQL: el `requestId` es lo que
 lleva al log.
 
-**Arquitectura por módulo.** Cada módulo tiene las mismas cuatro capas, y las
+**Arquitectura por módulo.** Cada módulo tiene las mismas capas, y las
 dependencias apuntan **siempre hacia adentro**:
 
 ```
 src/modules/<nombre>/
-  api/              # rutas, controladores, DTOs y validación Zod
-  application/      # casos de uso; reciben la transacción y los puertos
-  domain/           # tipos, reglas puras y los PUERTOS (interfaces)
-  infrastructure/   # implementaciones de los puertos, con Prisma Client
+  api/                     # entrada HTTP
+    <nombre>.router.ts     #   solo rutas y middlewares
+    <nombre>.controller.ts #   traduce request -> service -> respuesta
+    <nombre>.schemas.ts    #   DTOs y validación Zod
+  application/
+    <nombre>.service.ts    # clase con la lógica de negocio. No conoce req/res
+  domain/
+    <nombre>.ts            # tipos y reglas PURAS (sin estado, sin clases)
+    <nombre>.repository.ts #   los PUERTOS: interfaces, no implementaciones
+  infrastructure/
+    prisma-<nombre>.repository.ts  # clase que implementa el puerto
   tests/
-  <nombre>.module.ts  # construye los casos de uso e inyecta dependencias
-  index.ts            # interfaz pública del módulo
+  <nombre>.module.ts       # instancia e inyecta. Único lugar que hace `new`
+  index.ts                 # interfaz pública del módulo
 ```
 
 `api` → `application` → `domain`, e `infrastructure` → `domain`. El centro no
-conoce a nadie: los puertos viven en `domain/`, así un caso de uso se puede
-probar sin base de datos y Prisma queda confinado a `infrastructure/`.
+conoce a nadie.
 
-La inyección es a mano, en `<nombre>.module.ts`, sin contenedor: es el único
-archivo del módulo que ve `application/` e `infrastructure/` a la vez.
+**Clases con inyección por constructor.** Controllers, services y repositories
+son clases. Las dependencias entran por el constructor con `private readonly`, y
+son las **interfaces** de `domain/`, no las implementaciones — eso es lo que
+permite inyectar un doble y probar un service sin base de datos. Ninguna clase
+instancia sus dependencias: eso pasa solo en `<nombre>.module.ts`. No hay
+contenedor de inyección: con un monolito modular la composición explícita se lee
+mejor.
+
+**Un módulo usa a otro por su service, nunca por su repository.** Se ve en la
+firma: `PlatformService` recibe `TenantsService` y `UsersService`.
+
+**Las reglas puras quedan fuera de las clases.** El catálogo de permisos, el
+cálculo de permisos efectivos, las reglas del slug, la duración de sesión y los
+tokens viven en `domain/` como funciones sin estado. Meterlas en una clase con
+constructor no aportaría nada y perderían sus pruebas unitarias sin base de
+datos.
+
+**Dos restricciones que el tipo hace cumplir, no un comentario:**
+
+- Un controller **devuelve** `{ status, body, beforeSend }`; no escribe en
+  `res`, porque el contexto no lo incluye. Es lo que garantiza que la respuesta
+  salga **después** del commit (ver `46efbe6`).
+- Un repository recibe la transacción **por método**, no por constructor. Eso es
+  lo que mantiene una transacción por request.
 
 **ESLint lo hace cumplir, no la disciplina.** Falla el CI si una capa importa
 hacia afuera, si un módulo entra a las capas internas de otro, o si el cliente
-Prisma se importa fuera de `shared/db`. Está en `eslint.config.js`, y se
-verificó que detecta las tres violaciones.
+Prisma se importa fuera de `shared/db`. Se verificó que detecta las cuatro
+violaciones.
 
 **Prisma Client tipado en los repositorios.** El SQL crudo queda reservado para
 donde no hay alternativa, y hoy son tres lugares, cada uno documentado: las dos
@@ -214,6 +242,34 @@ con el SDK compatible con Sentry: cambiar de proveedor es cambiar el DSN. Sin
 cuenta. Verificado de punta a punta: el endpoint de ingesta responde 200 y los
 errores llegan al panel etiquetados por `tenant_id`. `npm run monitoring:test`
 lo reproduce y avisa si falta el DSN.
+
+## Cómo agregar un módulo nuevo
+
+Tomando `catalog` (Fase 3) como ejemplo:
+
+1. **Las tablas primero.** Un archivo `prisma/schema/catalog.prisma` con sus
+   modelos, todos con `tenantId`. Después `npm run db:migrate --create-only` y
+   completar a mano la migración con `ENABLE` + `FORCE ROW LEVEL SECURITY` y la
+   política `tenant_isolation`. La prueba de aislamiento descubre las tablas de
+   la base, así que una tabla nueva sin política **rompe la prueba sola**.
+2. **`domain/catalog.ts`** — tipos y reglas puras (por ejemplo el redondeo de
+   precios). Sin clases ni dependencias.
+3. **`domain/catalog.repository.ts`** — la interfaz del puerto, con la
+   transacción como primer parámetro de cada método.
+4. **`infrastructure/prisma-catalog.repository.ts`** — la clase que lo
+   implementa con Prisma Client. Anotá los tipos de los parámetros: `implements`
+   no da tipado contextual.
+5. **`application/catalog.service.ts`** — la clase con la lógica. Recibe el
+   puerto por constructor. Si necesita otro módulo, recibe **su service**.
+6. **`api/catalog.schemas.ts`**, **`catalog.controller.ts`** y
+   **`catalog.router.ts`** — validación, traducción HTTP y rutas.
+7. **`catalog.module.ts`** — hace los `new` y los conecta; exporta `routes`.
+8. **`index.ts`** — exporta solo lo que otros módulos pueden usar.
+9. **Registrar el router** en `src/app.ts`, en el punto donde ya va `auth`.
+10. **Sumar el módulo** a la tabla de dependencias de `docs/Backend…md`.
+
+Las carpetas vacías no se crean por adelantado: `health` no tiene `application/`
+ni `domain/` porque no tiene lógica ni datos propios.
 
 ## Pendientes conocidos
 

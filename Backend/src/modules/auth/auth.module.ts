@@ -12,59 +12,36 @@ import type { Tx } from '../../shared/db/index.js';
 import type { SessionInfo } from '../../shared/http/index.js';
 import { tenantsModule } from '../tenants/index.js';
 
-import { authRoutes } from './api/auth.routes.js';
-import {
-  makeActivateAccount,
-  type ActivateAccount,
-} from './application/activate-account.js';
-import { makeGetMe, type GetMe } from './application/get-me.js';
-import { makeLogin, type Login } from './application/login.js';
-import { makeLogout, type Logout } from './application/logout.js';
+import { AuthController } from './api/auth.controller.js';
+import { authRouter } from './api/auth.router.js';
+import { AuthService } from './application/auth.service.js';
 import { isSessionUsable } from './domain/session.js';
-import { prismaMeRepository } from './infrastructure/prisma-me.repository.js';
-import { prismaSessionRepository } from './infrastructure/prisma-session.repository.js';
+import type { SessionRepository } from './domain/session.repository.js';
+import { PrismaMeRepository } from './infrastructure/prisma-me.repository.js';
+import { PrismaSessionRepository } from './infrastructure/prisma-session.repository.js';
 
 /**
  * Configuracion del modulo `auth`.
  *
- * Unico lugar donde `application/` e `infrastructure/` se encuentran, y donde
- * se inyectan las primitivas de `shared/crypto`.
+ * Unico lugar que instancia y conecta: repositories, service, controller y
+ * router. El service solo conoce las interfaces de `domain/` y las primitivas
+ * de criptografia como puerto.
  */
 export interface AuthModule {
   readonly routes: Router;
-  readonly activateAccount: ActivateAccount;
-  readonly login: Login;
-  readonly logout: Logout;
-  readonly getMe: GetMe;
+  readonly service: AuthService;
   /** Lo usan las rutas protegidas de todos los modulos, desde la fase 2. */
   readonly validateSession: (tx: Tx, token: string) => Promise<SessionInfo | null>;
 }
 
-export function createAuthModule(): AuthModule {
-  const sessions = prismaSessionRepository;
-
-  const activateAccount = makeActivateAccount({ sessions, hashPassword, hashToken });
-
-  const login = makeLogin({
-    sessions,
-    verifyPassword,
-    verifyAgainstDecoy,
-    needsRehash,
-    hashPassword,
-    generateToken,
-    hashToken,
-  });
-
-  const logout = makeLogout(sessions);
-  const getMe = makeGetMe(prismaMeRepository);
-
-  /**
-   * Valida el token de la cookie dentro de la transaccion del local.
-   *
-   * Que corra con RLS puesto es lo que hace que un token de otro local no
-   * aparezca: no se puede saber si un token sirve en otro lado.
-   */
-  const validateSession = async (tx: Tx, token: string): Promise<SessionInfo | null> => {
+/**
+ * Valida el token de la cookie dentro de la transaccion del local.
+ *
+ * Que corra con RLS puesto es lo que hace que un token de otro local no
+ * aparezca: no se puede saber si un token sirve en otro lado.
+ */
+function makeValidateSession(sessions: SessionRepository) {
+  return async (tx: Tx, token: string): Promise<SessionInfo | null> => {
     const session = await sessions.findSessionByTokenHash(tx, hashToken(token));
 
     // Una sesion de soporte (fase 8) no tiene user_id: no sirve para estas rutas.
@@ -76,17 +53,29 @@ export function createAuthModule(): AuthModule {
 
     return { id: session.id, userId: session.userId };
   };
+}
 
-  const routes = authRoutes({
-    resolveTenant: (slug) => tenantsModule.resolveTenantBySlug(slug),
-    validateSession,
-    activateAccount,
-    login,
-    logout,
-    getMe,
+export function createAuthModule(): AuthModule {
+  const sessions = new PrismaSessionRepository();
+
+  const service = new AuthService(sessions, new PrismaMeRepository(), {
+    hashPassword,
+    verifyPassword,
+    verifyAgainstDecoy,
+    needsRehash,
+    generateToken,
+    hashToken,
   });
 
-  return { routes, activateAccount, login, logout, getMe, validateSession };
+  const controller = new AuthController(service);
+  const validateSession = makeValidateSession(sessions);
+
+  const routes = authRouter(controller, {
+    resolveTenant: (slug) => tenantsModule.service.resolveBySlug(slug),
+    validateSession,
+  });
+
+  return { routes, service, validateSession };
 }
 
 export const authModule = createAuthModule();

@@ -1,4 +1,5 @@
-import type { MeRepository } from '../domain/me.repository.js';
+import type { Tx } from '../../../shared/db/index.js';
+import type { MeData, MeRepository } from '../domain/me.repository.js';
 
 /**
  * Implementacion de `MeRepository` con Prisma Client.
@@ -11,8 +12,8 @@ import type { MeRepository } from '../domain/me.repository.js';
  * tenant_id a mano. Si manana ese filtro se olvidara, la base igual no deja
  * ver datos de otro local.
  */
-export const prismaMeRepository: MeRepository = {
-  async load(tx, userId) {
+export class PrismaMeRepository implements MeRepository {
+  async load(tx: Tx, userId: string): Promise<MeData | null> {
     const user = await tx.user.findFirst({
       where: { id: userId, deletedAt: null, active: true },
       select: {
@@ -72,5 +73,5 @@ export const prismaMeRepository: MeRepository = {
         permissions: br.role.permissions.map((p) => p.permissionCode),
       })),
     };
-  },
-};
+  }
+}

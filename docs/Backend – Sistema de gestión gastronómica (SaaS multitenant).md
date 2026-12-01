@@ -58,17 +58,19 @@ Cada módulo tiene la misma estructura interna, en cuatro capas. El orden de las
 
 | Capa | Responsabilidad | No debe |
 | --- | --- | --- |
-| `api/` | Entrada HTTP: rutas, controladores, DTOs y validación con Zod. Traduce la request a una llamada al caso de uso y el resultado a una respuesta | Contener reglas de negocio, SQL, ni importar `infrastructure/` |
-| `application/` | Casos de uso: orquestan las reglas del dominio y los puertos. Reciben la transacción abierta (`tx`) y las dependencias ya construidas | Conocer `req` ni `res` de Express, ni importar `infrastructure/` o `api/` |
+| `api/` | Entrada HTTP, en dos archivos: el **router** solo define rutas y asocia middlewares con métodos del controller, y el **controller** traduce la request a una llamada al service y el resultado a una respuesta. Más los DTOs y la validación con Zod | Contener reglas de negocio, SQL, ni importar `infrastructure/` |
+| `application/` | Casos de uso: una **clase service** que orquesta las reglas del dominio y los puertos. Recibe sus dependencias por constructor y la transacción (`tx`) por método | Conocer `req` ni `res` de Express, ni importar `infrastructure/` o `api/` |
 | `domain/` | Tipos de entidad, reglas de negocio puras (totales, transiciones de estado, validez de un slug) y las **interfaces de los puertos** que necesita el módulo | Importar ninguna otra capa, ni Prisma, ni Express. No tiene dependencias hacia afuera |
-| `infrastructure/` | Implementaciones de los puertos: repositorios con Prisma Client, clientes de servicios externos. Siempre con la transacción recibida (`tx`). SQL crudo parametrizado solo donde hace falta atomicidad (descuento de stock, numeración de pedidos) | Decidir reglas de negocio, ni importar `api/` |
+| `infrastructure/` | Implementaciones de los puertos: **clases** repositorio con Prisma Client, clientes de servicios externos. Reciben la transacción **por método**, no por constructor: es lo que mantiene una transacción por request. SQL crudo parametrizado solo donde hace falta atomicidad (descuento de stock, numeración de pedidos) | Decidir reglas de negocio, ni importar `api/` |
 | `<módulo>.module.ts` | Configuración del módulo: construye los casos de uso inyectándoles las implementaciones concretas de los puertos, y expone sus rutas | Contener lógica propia |
 | `index.ts` | Interfaz pública del módulo: lo único que los demás módulos pueden importar | Exportar repositorios ni tipos internos |
 | `tests/` | Pruebas del módulo, unitarias y de integración | — |
 
 **Por qué los puertos viven en `domain/` y no al lado de su implementación.** Es lo que permite probar un caso de uso sin base de datos y, sobre todo, lo que hace que la dependencia apunte hacia adentro: `application` depende de una interfaz que está en el centro, no de Prisma. Si mañana una tabla se consulta distinto, cambia `infrastructure/` y nada más.
 
-**Inyección de dependencias sin contenedor.** El archivo `<módulo>.module.ts` arma los casos de uso a mano, pasándoles las implementaciones. No se usa un contenedor de inyección: con un monolito modular y un solo desarrollador, la composición explícita se lee mejor y no agrega una pieza más que entender. Si el proyecto crece, se puede cambiar sin tocar las capas.
+**Inyección de dependencias por constructor, sin contenedor.** Controllers, services y repositories son clases, y sus dependencias entran por el constructor con `private readonly` — siempre las **interfaces** de `domain/`, no las implementaciones. Ninguna clase instancia sus dependencias: eso pasa solo en `<módulo>.module.ts`, que es el único lugar que hace `new`. No se usa un contenedor de inyección: con un monolito modular y un solo desarrollador, la composición explícita se lee mejor y no agrega una pieza más que entender.
+
+**Dos restricciones que las hace cumplir el tipo, no un comentario.** Un controller **devuelve** `{ status, body, beforeSend }` y no escribe en `res`, porque el contexto no lo incluye: es lo que garantiza que la respuesta salga después del commit. Y un repository recibe la transacción por método y no por constructor, que es lo que mantiene una transacción por request.
 
 **Hasta dónde llega el dominio.** `domain/` tiene tipos, reglas puras y puertos, no entidades con comportamiento rico ni *value objects* para cada campo. Este sistema es sobre todo datos y reglas transaccionales; un modelo de dominio completo agregaría capas de traducción sin resolver ningún problema que tengamos.
 
@@ -122,21 +124,22 @@ src/
     logger/
   modules/
     orders/
-      api/                   # rutas, controladores, DTOs y validación Zod
-        orders.routes.ts
-        orders.schemas.ts
-      application/           # casos de uso: crear pedido, cancelar, cambiar estado
-        create-order.ts
-      domain/                # entidades, reglas puras y los puertos (interfaces)
-        order.ts
+      api/
+        orders.router.ts      # solo rutas y middlewares
+        orders.controller.ts  # traduce request -> service -> respuesta
+        orders.schemas.ts     # DTOs y validación Zod
+      application/
+        orders.service.ts     # clase con la lógica de negocio
+      domain/
+        order.ts              # tipos y reglas puras (sin clases, sin estado)
         order-state-machine.ts
-        order.repository.ts  # la INTERFAZ, no la implementación
-      infrastructure/         # implementaciones de los puertos, con Prisma
-        prisma-order.repository.ts
+        order.repository.ts   # el PUERTO: interfaz, no implementación
+      infrastructure/
+        prisma-order.repository.ts  # clase que implementa el puerto
       tests/
-      orders.events.ts       # eventos que emite el módulo
-      orders.module.ts       # construye los casos de uso e inyecta dependencias
-      index.ts               # interfaz pública del módulo
+      orders.events.ts        # eventos que emite el módulo
+      orders.module.ts        # hace los `new` e inyecta dependencias
+      index.ts                # interfaz pública del módulo
     catalog/ ...
     stock/ ...
     cash/ ...

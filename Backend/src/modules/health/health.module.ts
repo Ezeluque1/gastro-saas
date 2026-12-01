@@ -1,21 +1,20 @@
 import type { Router } from 'express';
 
-import { healthRoutes } from './api/health.routes.js';
+import { HealthController } from './api/health.controller.js';
+import { healthRouter } from './api/health.router.js';
 
 /**
  * Configuracion del modulo `health`.
  *
- * No tiene application/, domain/ ni infrastructure/: es una sola ruta que
- * pregunta a la base si responde, y no hay regla de negocio que separar.
- * Las carpetas se crean cuando hagan falta; inventarlas vacias no aporta nada
- * (y git no las conservaria igual).
+ * Sin service ni repository: el chequeo no tiene regla de negocio ni datos
+ * propios. Las carpetas se crean cuando hagan falta.
  */
 export interface HealthModule {
   readonly routes: Router;
 }
 
 export function createHealthModule(): HealthModule {
-  return { routes: healthRoutes() };
+  return { routes: healthRouter(new HealthController()) };
 }
 
 export const healthModule = createHealthModule();
