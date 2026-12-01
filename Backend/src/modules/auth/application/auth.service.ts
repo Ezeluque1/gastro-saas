@@ -6,6 +6,7 @@ import {
 } from '../../../shared/errors/index.js';
 import { isPermission, resolveEffectivePermissions } from '../../users/index.js';
 import type { Permission, RoleAssignment } from '../../users/index.js';
+import { passwordChangedEmail } from '../domain/emails.js';
 import type { MeRepository } from '../domain/me.repository.js';
 import { sessionTtlSeconds, tenantAllowsLogin } from '../domain/session.js';
 import type { SessionRepository } from '../domain/session.repository.js';
@@ -93,6 +94,46 @@ function tokenInvalido(): ValidationError {
       },
     ],
     'El link de activacion no es valido o ya se uso. Pedi uno nuevo.',
+  );
+}
+
+/**
+ * Lo que hay que mandar por email una vez confirmada la transaccion.
+ *
+ * El caso de uso NO manda el email: devuelve lo que habria que mandar y el
+ * controller lo dispara en `afterCommit`. Asi el service no depende del
+ * transporte y un aviso nunca sale por una operacion que se revirtio.
+ */
+export interface PendingEmail {
+  readonly to: string;
+  readonly subject: string;
+  readonly text: string;
+}
+
+export interface ChangePasswordResult {
+  /** Cuantas sesiones se cerraron, sin contar la actual. */
+  readonly revokedSessions: number;
+  /** `null` si el usuario no tiene email verificado: no se le avisa a nadie. */
+  readonly notice: PendingEmail | null;
+}
+
+/**
+ * La clave actual no coincide.
+ *
+ * Es un 400 de campo y no un 401: el usuario YA tiene sesion valida, y un 401
+ * lo mandaria de vuelta al login en el medio de un cambio de clave. Tampoco
+ * filtra nada, porque se esta verificando contra si mismo.
+ */
+function claveActualIncorrecta(): ValidationError {
+  return new ValidationError(
+    [
+      {
+        pointer: '/currentPassword',
+        code: 'invalid_current_password',
+        detail: 'La contrasena actual no es correcta.',
+      },
+    ],
+    'La contrasena actual no es correcta.',
   );
 }
 
@@ -237,6 +278,71 @@ export class AuthService {
    */
   async logout(tx: Tx, sessionId: string): Promise<void> {
     await this.sessions.revokeSession(tx, sessionId);
+  }
+
+  /**
+   * Cambia la clave del usuario que esta logueado.
+   *
+   * Pide la clave actual para cualquier rol, como fija el documento: una sesion
+   * robada no alcanza para quedarse con la cuenta.
+   *
+   * Cierra las DEMAS sesiones y conserva la actual. Importa por las sesiones
+   * largas del repartidor: si cambiar la clave cerrara tambien la propia, el
+   * usuario terminaria afuera justo despues de asegurar su cuenta.
+   */
+  async changePassword(
+    tx: Tx,
+    input: {
+      userId: string;
+      sessionId: string;
+      currentPassword: string;
+      newPassword: string;
+    },
+  ): Promise<ChangePasswordResult> {
+    const user = await this.sessions.findUserById(tx, input.userId);
+
+    // La sesion era valida pero el usuario ya no esta, igual que en getMe().
+    if (user?.passwordHash == null) throw new UnauthenticatedError();
+
+    const ok = await this.crypto.verifyPassword(user.passwordHash, input.currentPassword);
+    if (!ok) throw claveActualIncorrecta();
+
+    // Repetir la misma clave no es un cambio: dejarlo pasar daria una
+    // confirmacion falsa de que la cuenta quedo mas segura.
+    if (input.currentPassword === input.newPassword) {
+      throw new ValidationError(
+        [
+          {
+            pointer: '/newPassword',
+            code: 'same_password',
+            detail: 'La clave nueva tiene que ser distinta de la actual.',
+          },
+        ],
+        'Elegi una clave distinta de la que tenias.',
+      );
+    }
+
+    await this.sessions.setPassword(tx, {
+      userId: user.id,
+      passwordHash: await this.crypto.hashPassword(input.newPassword),
+    });
+
+    const revokedSessions = await this.sessions.revokeOtherSessionsOf(tx, {
+      userId: user.id,
+      exceptSessionId: input.sessionId,
+    });
+
+    // El aviso se manda incluso cuando el cambio fue legitimo: es la senal que
+    // le permite al Dueno enterarse si no fue el.
+    const notice =
+      user.email !== null && user.emailVerified
+        ? {
+            to: user.email,
+            ...passwordChangedEmail({ name: user.name, tenantName: user.tenantName }),
+          }
+        : null;
+
+    return { revokedSessions, notice };
   }
 
   /**

@@ -3,6 +3,7 @@ import type {
   SessionRepository,
   UserForActivation,
   UserForLogin,
+  UserForPasswordChange,
 } from '../domain/session.repository.js';
 
 /**
@@ -149,11 +150,54 @@ export class PrismaSessionRepository implements SessionRepository {
     return count;
   }
 
+  async revokeOtherSessionsOf(
+    tx: Tx,
+    data: { userId: string; exceptSessionId: string },
+  ): Promise<number> {
+    const { count } = await tx.userSession.updateMany({
+      where: {
+        userId: data.userId,
+        id: { not: data.exceptSessionId },
+        revokedAt: null,
+      },
+      data: { revokedAt: new Date() },
+    });
+
+    return count;
+  }
+
   async touchSession(tx: Tx, sessionId: string): Promise<void> {
     await tx.userSession.updateMany({
       where: { id: sessionId },
       data: { lastUsedAt: new Date() },
     });
+  }
+
+  async findUserById(tx: Tx, userId: string): Promise<UserForPasswordChange | null> {
+    const user = await tx.user.findFirst({
+      where: { id: userId, deletedAt: null, active: true },
+      select: {
+        id: true,
+        name: true,
+        passwordHash: true,
+        email: true,
+        emailVerifiedAt: true,
+        // El nombre del local va en el aviso de cambio de clave. Viene en la
+        // misma consulta: es un join sobre la clave primaria de tenants.
+        tenant: { select: { name: true } },
+      },
+    });
+
+    if (user === null) return null;
+
+    return {
+      id: user.id,
+      name: user.name,
+      passwordHash: user.passwordHash,
+      email: user.email,
+      emailVerified: user.emailVerifiedAt !== null,
+      tenantName: user.tenant.name,
+    };
   }
 
   async updatePasswordHash(
@@ -163,6 +207,22 @@ export class PrismaSessionRepository implements SessionRepository {
     await tx.user.updateMany({
       where: { id: data.userId },
       data: { passwordHash: data.passwordHash },
+    });
+  }
+
+  async setPassword(
+    tx: Tx,
+    data: { userId: string; passwordHash: string },
+  ): Promise<void> {
+    await tx.user.updateMany({
+      where: { id: data.userId },
+      data: {
+        passwordHash: data.passwordHash,
+        // La clave es definitiva: se termina la obligacion de cambiarla y se
+        // saca el vencimiento que tenia la temporal.
+        mustChangePassword: false,
+        passwordExpiresAt: null,
+      },
     });
   }
 }

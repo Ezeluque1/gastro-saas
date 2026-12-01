@@ -36,5 +36,14 @@ export const loginSchema = z.strictObject({
   password: z.string().min(1).max(200),
 });
 
+export const changePasswordSchema = z.strictObject({
+  // A la clave ACTUAL no se le aplica la politica: si la cuenta tiene una clave
+  // vieja que hoy no pasaria la validacion, el usuario tiene que poder cambiarla
+  // igual. Validarla aca lo dejaria trabado sin salida.
+  currentPassword: z.string().min(1).max(200),
+  newPassword: passwordSchema,
+});
+
 export type ActivateInput = z.infer<typeof activateSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
+export type ChangePasswordInput = z.infer<typeof changePasswordSchema>;

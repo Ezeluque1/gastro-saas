@@ -9,6 +9,7 @@ import {
   verifyPassword,
 } from '../../shared/crypto/index.js';
 import type { Tx } from '../../shared/db/index.js';
+import { LoggingEmailSender } from '../../shared/email/index.js';
 import type { SessionInfo } from '../../shared/http/index.js';
 import { tenantsModule } from '../tenants/index.js';
 
@@ -67,7 +68,7 @@ export function createAuthModule(): AuthModule {
     hashToken,
   });
 
-  const controller = new AuthController(service);
+  const controller = new AuthController(service, new LoggingEmailSender());
   const validateSession = makeValidateSession(sessions);
 
   const routes = authRouter(controller, {

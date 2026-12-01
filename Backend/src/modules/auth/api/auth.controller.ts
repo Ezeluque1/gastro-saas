@@ -3,6 +3,7 @@ import {
   setSessionCookie,
   tenantCookiePath,
 } from '../../../shared/http/index.js';
+import type { EmailSender } from '../../../shared/email/index.js';
 import type { SessionHandler, TenantHandler } from '../../../shared/http/index.js';
 import type { AuthService } from '../application/auth.service.js';
 import { SESSION_COOKIE_NAME } from '../domain/session.js';
@@ -25,7 +26,10 @@ import { SESSION_COOKIE_NAME } from '../domain/session.js';
  * al pasarlos al router como `controller.login`.
  */
 export class AuthController {
-  constructor(private readonly service: AuthService) {}
+  constructor(
+    private readonly service: AuthService,
+    private readonly email: EmailSender,
+  ) {}
 
   /** `POST /auth/activate` — activa la cuenta con el token del link. */
   activate: TenantHandler = async ({ req, tx }) => {
@@ -80,6 +84,28 @@ export class AuthController {
       beforeSend: (res) => {
         clearSessionCookie(res, SESSION_COOKIE_NAME, tenantCookiePath(tenant.slug));
       },
+    };
+  };
+
+  /** `POST /auth/change-password` — cambia la clave propia. */
+  changePassword: SessionHandler = async ({ req, tx, session }) => {
+    const body = req.body as { currentPassword: string; newPassword: string };
+
+    const result = await this.service.changePassword(tx, {
+      userId: session.userId,
+      sessionId: session.id,
+      currentPassword: body.currentPassword,
+      newPassword: body.newPassword,
+    });
+
+    const notice = result.notice;
+
+    return {
+      status: 200,
+      body: { revokedSessions: result.revokedSessions },
+      // El aviso sale con la clave nueva ya confirmada: avisar de un cambio que
+      // despues se revierte seria peor que no avisar.
+      ...(notice === null ? {} : { afterCommit: () => this.email.send(notice) }),
     };
   };
 

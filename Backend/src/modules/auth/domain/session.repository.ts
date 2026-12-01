@@ -27,6 +27,22 @@ export interface UserForActivation {
   readonly activationExpiresAt: Date | null;
 }
 
+/**
+ * Un usuario tal como lo necesita el cambio de clave.
+ *
+ * Trae el email y si esta verificado porque al cambiar la clave se avisa por
+ * email, y solo a una direccion verificada.
+ */
+export interface UserForPasswordChange {
+  readonly id: string;
+  readonly name: string;
+  readonly passwordHash: string | null;
+  readonly email: string | null;
+  readonly emailVerified: boolean;
+  /** Para nombrar el local en el aviso, sin una consulta aparte. */
+  readonly tenantName: string;
+}
+
 export interface SessionRepository {
   /** `null` si no existe, esta dado de baja o pertenece a otro local. */
   findUserByLogin(tx: Tx, login: string): Promise<UserForLogin | null>;
@@ -77,11 +93,37 @@ export interface SessionRepository {
   /** Revoca TODAS las sesiones de un usuario. Devuelve cuantas. */
   revokeAllSessionsOf(tx: Tx, userId: string): Promise<number>;
 
+  /**
+   * Revoca las sesiones de un usuario MENOS una. Devuelve cuantas.
+   *
+   * Es lo que usa el cambio de clave: el documento pide revocar "las demas
+   * sesiones", porque quien esta cambiando su clave no tiene que quedar afuera
+   * de la sesion desde la que la cambio. El restablecimiento por email si
+   * revoca todas, y para eso esta `revokeAllSessionsOf`.
+   */
+  revokeOtherSessionsOf(
+    tx: Tx,
+    data: { userId: string; exceptSessionId: string },
+  ): Promise<number>;
+
   touchSession(tx: Tx, sessionId: string): Promise<void>;
+
+  /** Lo que el cambio de clave necesita del usuario. `null` si no existe. */
+  findUserById(tx: Tx, userId: string): Promise<UserForPasswordChange | null>;
 
   /** Reemplaza el hash de la clave, cuando los parametros de argon2 cambiaron. */
   updatePasswordHash(
     tx: Tx,
     data: { userId: string; passwordHash: string },
   ): Promise<void>;
+
+  /**
+   * Fija una clave definitiva elegida por el usuario.
+   *
+   * Distinto de `updatePasswordHash`: ademas del hash limpia
+   * `must_change_password` y `password_expires_at`, que es lo que cierra el
+   * ciclo de la clave temporal. El regrabado por cambio de parametros de argon2
+   * NO tiene que tocar esas dos columnas, y por eso son dos metodos.
+   */
+  setPassword(tx: Tx, data: { userId: string; passwordHash: string }): Promise<void>;
 }

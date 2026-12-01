@@ -14,7 +14,7 @@ import type { SessionHandler, SessionInfo } from '../../../shared/http/index.js'
 import { SESSION_COOKIE_NAME } from '../domain/session.js';
 
 import type { AuthController } from './auth.controller.js';
-import { activateSchema, loginSchema } from './auth.schemas.js';
+import { activateSchema, changePasswordSchema, loginSchema } from './auth.schemas.js';
 
 /**
  * Rutas de autenticacion, bajo `/l/:slug/api/v1/auth`.
@@ -70,6 +70,12 @@ export function authRouter(controller: AuthController, deps: AuthRouterDeps): Ro
   local.post('/auth/logout', protegida(controller.logout));
 
   local.get('/auth/me', protegida(controller.me));
+
+  local.post(
+    '/auth/change-password',
+    validate({ body: changePasswordSchema }),
+    protegida(controller.changePassword),
+  );
 
   // tenantFromSlug resuelve el slug ANTES de cualquier handler: es lo que le da
   // a la transaccion su contexto de tenant.
