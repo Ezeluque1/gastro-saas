@@ -343,17 +343,25 @@ ni `domain/` porque no tiene lógica ni datos propios.
 Ninguno bloquea el desarrollo. El paso a paso está en
 [`../docs/pendientes-fase-0.md`](../docs/pendientes-fase-0.md).
 
-- **Bug: un `POST` sin cuerpo que declara `Content-Type: application/json` da 415.** Encontrado al verificar la fase 1.4 a mano, con `curl -X POST
-/auth/logout -H Content-Type:application/json` y sin `-d`. `jsonOnly()`
-  contempla el `POST` sin cuerpo **y sin** `Content-Type`, pero cuando la
-  cabecera está y el cuerpo no, `req.is('application/json')` devuelve `null` —
-  Express responde eso cuando la request no tiene cuerpo — y el middleware lo
-  trata como tipo no soportado. Importa porque es exactamente lo que manda
-  `fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' } })`
-  sin `body`, que es una llamada de frontend realista para `logout`. No se
-  corrigió acá para no mezclar un arreglo con la fase; es anterior a 1.4 (viene
-  de `jsonOnly`, Fase 0). Las pruebas no lo detectan porque supertest manda
-  `Content-Length: 0`, y con eso `req.is()` sí responde.
+- **Bug menor: un `POST` sin cuerpo, con `Content-Type: application/json` y
+  **sin** `Content-Length`, responde 415.** `jsonOnly()` contempla el `POST` sin
+  cuerpo _y sin_ `Content-Type`, pero cuando la cabecera está y no hay forma de
+  saber si hay cuerpo, `req.is('application/json')` devuelve `null` — Express
+  responde eso cuando la request no declara `Content-Length` ni
+  `Transfer-Encoding` — y el middleware lo trata como tipo no soportado. Un
+  `POST` así es válido según RFC 9110.
+
+  **Alcance real, medido:** `curl -X POST -H Content-Type:application/json` sin
+  `-d` da 415; el mismo pedido agregando `Content-Length: 0` pasa. Los clientes
+  que mandan `Content-Length: 0` **no** están afectados, y `fetch` es uno de
+  ellos (verificado: manda `content-length: 0`). Así que el frontend no lo va a
+  ver: muerde a clientes escritos a mano y a herramientas tipo `curl`.
+
+  Encontrado al verificar la fase 1.4 a mano. No se corrigió acá para no
+  mezclar un arreglo con la fase; es anterior a 1.4 (viene de `jsonOnly`,
+  Fase 0). Las pruebas automáticas no lo detectan porque supertest manda
+  `Content-Length: 0`.
+
 - **Envío real de email.** `shared/email` registra en el log en vez de enviar.
   Conectar Resend necesita dominio verificado y es Fase 8. Hasta entonces, el
   Dueño no puede recuperar su clave sin que alguien le lea el log: es la
