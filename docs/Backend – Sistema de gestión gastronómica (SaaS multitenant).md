@@ -169,6 +169,13 @@ Las llamadas a servicios externos (por ejemplo enviar un mensaje de WhatsApp) no
 
 **Cómo se implementa el ciclo (precisado al implementar la fase 1.3).** Los pasos 3 a 9 no son middlewares encadenados, sino un envoltorio del handler (`tenantRoute` / `sessionRoute` en `shared/http/route-context.ts`). El motivo es técnico: las transacciones interactivas de Prisma viven dentro de un callback y se confirman al terminarlo, así que un middleware que abriera la transacción y llamara a `next()` la cerraría antes de que el handler la usara.
 
+**El paso 4 tampoco es un middleware (precisado al implementar la fase 2.1).** `puede(usuario, permiso, sucursal)` lee `user_branch_roles` y `role_permissions`, y esas lecturas necesitan la transacción del local: sin `app.tenant_id` fijado, RLS no devuelve ninguna fila. Un middleware corre antes de `withTenant()`, así que no tiene con qué leer. El chequeo es entonces un tercer envoltorio de la misma familia, `permissionRoute` (`shared/http/permission-route.ts`), construido sobre `sessionRoute`. El orden de ejecución que describe el ciclo se mantiene; lo que cambia es la forma.
+
+Dos consecuencias del diseño:
+
+- **Cada ruta declara de dónde sale la sucursal** contra la que se evalúa el permiso: `tenantWide` para los permisos de alcance total, o `branchFromQuery` / `branchFromParams`. No hay valor por defecto, y un `branchId` ausente donde se esperaba no concede nada: falla cerrado.
+- **El envoltorio es genérico y la política se inyecta**, porque `shared/` no depende de ningún módulo. El módulo `users` aporta cómo se cargan y cómo se evalúan los permisos, y de paso ata el código de permiso al catálogo: una ruta que exija un permiso inexistente no compila.
+
 El orden de los pasos 8 y 9 — **confirmar y después responder** — no es un detalle de estilo. La primera versión le pasaba `res` al handler, que escribía la respuesta dentro del callback, o sea antes del commit: el cliente recibía un `200` y su cookie de sesión mientras la transacción todavía podía fallar o revertirse. Pasaba siempre en local, porque el commit era más rápido que la consulta siguiente, y falló en CI. Ahora el handler **devuelve** un resultado (`status`, `body` y un `beforeSend` para cookies y cabeceras) y el envoltorio lo escribe recién con la transacción confirmada. El contexto no incluye `res`, así que el error no se puede cometer: lo rechaza el compilador.
 
 ### Prisma y el contexto de tenant
@@ -717,6 +724,7 @@ Un local en pleno turno no puede quedar trabado.
 - **Sesiones:** como cada request valida la sesión en la base, suspender el local revoca al instante las sesiones de los roles que pierden el acceso. El Dueño y el Encargado conservan la suya, en solo lectura.
 - **Quién lo cambia:** en el MVP, el administrador a mano desde el script o el panel. No hay cobro automático todavía, así que no hace falta un proceso que suspenda por fecha.
 - **Qué bloquea el middleware, y qué no (decidido al implementar la fase 1.4).** `tenantWriteGuard()` responde 403 `tenant_suspended` a todo método que no sea `GET`, `HEAD` u `OPTIONS`. Las rutas de autenticación quedan **exentas**, con una excepción: `POST /auth/activate` sí se bloquea, porque incorporar usuarios nuevos a un local suspendido es justo lo que la suspensión evita. Entrar, salir, cambiar la clave y cerrar sesiones siguen funcionando: son escrituras técnicas y no de negocio, y bloquearlas dejaría al Dueño sin poder asegurar su cuenta ni llegar a los reportes que la suspensión sí le permite ver. La otra mitad del estado suspendido — que solo el Dueño y el Encargado puedan **leer** — es una decisión por rol, necesita los roles en el contexto de la sesión y va con `puede()` en la fase 2.
+- **La mitad que faltaba (implementada en la fase 2.1).** Con el local `suspended`, `permissionRoute` responde 403 `tenant_suspended` a todo usuario cuyo rol no sea Dueño o Encargado, en lecturas y escrituras por igual. Se decide por **clave de plantilla** (`owner`, `manager`) y no por permiso: la suspensión es una decisión comercial sobre quién puede seguir operando, así que un rol que el Dueño cree con todos los permisos tampoco entra. Está en el envoltorio y no en `tenantWriteGuard()` porque necesita los roles, que solo se pueden leer dentro de la transacción. **El permiso se verifica primero y la suspensión después:** así la respuesta solo cambia donde la suspensión cambió algo, y a quien nunca tuvo el permiso se le sigue contestando `permission_denied` — contestarle `tenant_suspended` le haría creer que resolviendo la deuda podría entrar. Los estados `active`, `pilot` y `past_due` no bloquean a nadie: la mora no suspende.
 
 ## API
 
@@ -908,7 +916,7 @@ Esta sección lista los endpoints de cada módulo. Las rutas son relativas a `/l
 | `POST /roles`, `PATCH /roles/{id}` | `roles.manage` | Nombre del rol, con `version` en el `PATCH`. |
 | `PUT /roles/{id}/permissions` | `roles.manage` | `{ permissions: [codigo], version }`. Reemplaza el conjunto. 422 `system_role_locked` con el rol Dueño, cuyos permisos se calculan en el código. |
 | `DELETE /roles/{id}` | `roles.manage` | 422 `role_in_use` si tiene usuarios asignados y `system_role_locked` si es un rol de sistema. |
-| `GET /permissions` | `roles.manage` | Catálogo fijo de permisos con su descripción. |
+| `GET /permissions` | `roles.manage` | Catálogo fijo de permisos con su descripción. Cada uno trae además `tenantWide`: **precisado al implementar la fase 2.1**, porque el editor de roles lo necesita para no ofrecer una asignación por sucursal de un permiso de alcance total, que se guardaría y después no concedería nada. |
 
 #### Catálogo y precios
 
