@@ -9,6 +9,7 @@ import { usersRouter } from './api/users.router.js';
 import { UsersService } from './application/users.service.js';
 import {
   can,
+  canUseSuspendedTenant,
   resolveEffectivePermissions,
   type EffectivePermissions,
 } from './domain/effective-permissions.js';
@@ -80,6 +81,7 @@ export function createUsersRouter(deps: {
     validateSession: deps.validateSession,
     loadPermissions: usersModule.loadPermissions,
     can: usersModule.can,
+    canUseSuspendedTenant,
   };
 
   return usersRouter(new UsersController(), {

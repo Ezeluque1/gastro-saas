@@ -6,6 +6,7 @@ import { disconnectDatabase } from '../../../shared/db/index.js';
 import {
   activarYEntrar,
   app,
+  cambiarEstado,
   crearUsuario,
   darPermisoAlRol,
   entrar,
@@ -275,5 +276,114 @@ describe('aislamiento entre locales', () => {
     const res = await pedir(otroLocal, 'roles', cookie);
 
     expect(res.status).toBe(401);
+  });
+});
+
+describe('con el local suspendido', () => {
+  it('el Dueno sigue leyendo', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+    await cambiarEstado(local, 'suspended');
+
+    // Tiene que poder: la suspension se resuelve pagando, y para eso necesita
+    // ver los reportes y exportar sus datos.
+    const res = await pedir(local, 'roles', cookie);
+
+    expect(res.status).toBe(200);
+  });
+
+  it('el Encargado tambien', async () => {
+    const local = await nuevoLocal();
+    await activarYEntrar(local);
+    const sucursal = await sucursalDe(local);
+    await crearUsuario(local, { login: 'jefe', templateKey: 'manager', branchId: null });
+    const cookie = await entrar(local, 'jefe');
+    await cambiarEstado(local, 'suspended');
+
+    const res = await pedir(local, 'pedidos', cookie, sucursal);
+
+    expect(res.status).toBe(200);
+  });
+
+  it('el Recepcionista no: 403 tenant_suspended', async () => {
+    const local = await nuevoLocal();
+    await activarYEntrar(local);
+    const sucursal = await sucursalDe(local);
+    await crearUsuario(local, {
+      login: 'caja1',
+      templateKey: 'cashier',
+      branchId: sucursal,
+    });
+    const cookie = await entrar(local, 'caja1');
+
+    // Con el local activo esta misma request da 200: es la prueba de arriba
+    // ("el permiso de la sucursal asignada se concede"). Lo unico que cambia es
+    // el estado del local.
+    await cambiarEstado(local, 'suspended');
+
+    const res = await pedir(local, 'pedidos', cookie, sucursal);
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('tenant_suspended');
+  });
+
+  it('el repartidor tampoco', async () => {
+    const local = await nuevoLocal();
+    await activarYEntrar(local);
+    const sucursal = await sucursalDe(local);
+    await crearUsuario(local, {
+      login: 'moto1',
+      templateKey: 'courier',
+      branchId: sucursal,
+    });
+    const cookie = await entrar(local, 'moto1');
+    await cambiarEstado(local, 'suspended');
+
+    const res = await pedir(local, 'pedidos', cookie, sucursal);
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('tenant_suspended');
+  });
+
+  it('a quien le falta el permiso le sigue faltando: gana permission_denied', async () => {
+    const local = await nuevoLocal();
+    await activarYEntrar(local);
+    const sucursal = await sucursalDe(local);
+    await crearUsuario(local, {
+      login: 'caja1',
+      templateKey: 'cashier',
+      branchId: sucursal,
+    });
+    const cookie = await entrar(local, 'caja1');
+    await cambiarEstado(local, 'suspended');
+
+    // El Recepcionista nunca tuvo roles.manage, asi que la suspension no cambia
+    // nada para esta ruta. Contestar tenant_suspended le haria creer que
+    // resolviendo la deuda podria entrar, y no es cierto.
+    const res = await pedir(local, 'roles', cookie);
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('permission_denied');
+  });
+
+  it('los demas estados no bloquean a nadie', async () => {
+    for (const estado of ['active', 'pilot', 'past_due'] as const) {
+      const local = await nuevoLocal();
+      await activarYEntrar(local);
+      const sucursal = await sucursalDe(local);
+      await crearUsuario(local, {
+        login: 'caja1',
+        templateKey: 'cashier',
+        branchId: sucursal,
+      });
+      const cookie = await entrar(local, 'caja1');
+      await cambiarEstado(local, estado);
+
+      // past_due es deuda sin suspender: el local sigue operando normalmente,
+      // que es justo la diferencia entre los dos estados.
+      const res = await pedir(local, 'pedidos', cookie, sucursal);
+
+      expect(res.status, `estado ${estado}`).toBe(200);
+    }
   });
 });

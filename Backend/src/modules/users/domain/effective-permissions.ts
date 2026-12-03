@@ -111,6 +111,35 @@ export function resolveEffectivePermissions(
 }
 
 /**
+ * Roles que siguen entrando con el local suspendido.
+ *
+ * Son claves de plantilla y no permisos a proposito: la suspension es una
+ * decision comercial sobre QUIEN puede seguir operando, no sobre que sabe hacer
+ * cada uno. Un rol que el Dueno cree con todos los permisos tampoco entra.
+ */
+const ROLES_WITH_SUSPENDED_ACCESS: readonly string[] = ['owner', 'manager'];
+
+/**
+ * Si el usuario puede seguir usando el local estando suspendido.
+ *
+ * Solo el Dueno y el Encargado, que es la otra mitad de la regla: el guard de
+ * escrituras (`shared/http/tenant-write-guard.ts`) ya frena los cambios para
+ * todos, y esto limita las LECTURAS a quienes tienen que poder ver los reportes
+ * y resolver la deuda. Un Recepcionista o un repartidor no tienen nada que
+ * hacer en un local suspendido.
+ *
+ * Quedo pendiente al implementar la fase 1.4, porque necesita los roles en el
+ * contexto de la sesion y eso llego con `puede()`.
+ *
+ * docs/Backend: "Estados del tenant".
+ */
+export function canUseSuspendedTenant(permissions: EffectivePermissions): boolean {
+  return permissions.templateKeys.some((key) =>
+    ROLES_WITH_SUSPENDED_ACCESS.includes(key),
+  );
+}
+
+/**
  * Si el usuario puede hacer algo en una sucursal.
  *
  * Es la base de `puede()` de la fase 2. Se deja aca, en el dominio, para que la

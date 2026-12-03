@@ -1,7 +1,7 @@
 import type { Request, RequestHandler } from 'express';
 
 import type { Tx } from '../db/index.js';
-import { PermissionDeniedError } from '../errors/index.js';
+import { PermissionDeniedError, TenantSuspendedError } from '../errors/index.js';
 
 import type { RouteResult, SessionContext, SessionInfo } from './route-context.js';
 import { sessionRoute } from './route-context.js';
@@ -92,6 +92,19 @@ export interface PermissionPolicy<P, K extends string = string> {
   /** Permisos efectivos del usuario, leidos dentro de la transaccion del local. */
   readonly loadPermissions: (tx: Tx, userId: string) => Promise<P>;
   readonly can: (permissions: P, permission: K, branchId: string | null) => boolean;
+  /**
+   * Si el usuario puede seguir usando el local estando SUSPENDIDO.
+   *
+   * Es la otra mitad de la suspension: `tenantWriteGuard()` frena las escrituras
+   * de todos, y esto limita las lecturas. Son cosas distintas y por eso estan en
+   * dos lugares: el guard decide por metodo HTTP y corre sin transaccion; esto
+   * decide por rol, y los roles solo se pueden leer adentro.
+   *
+   * Es obligatorio, no opcional: una politica que lo pudiera omitir dejaria
+   * entrar a todo el mundo a un local suspendido, y el olvido no se notaria
+   * hasta que pasara.
+   */
+  readonly canUseSuspendedTenant: (permissions: P) => boolean;
 }
 
 /**
@@ -137,6 +150,16 @@ export function permissionRoute<P, K extends string>(
 
     if (!policy.can(permissions, permission, branchId)) {
       throw new PermissionDeniedError({ permission });
+    }
+
+    // El permiso se verifica PRIMERO, y la suspension despues. El orden importa:
+    // asi la respuesta solo cambia donde la suspension cambio algo. A quien
+    // nunca tuvo el permiso se le sigue contestando lo mismo que con el local
+    // activo, en vez de hacerle creer que el problema es la suspension.
+    if (ctx.tenant.status === 'suspended' && !policy.canUseSuspendedTenant(permissions)) {
+      throw new TenantSuspendedError(
+        'El local esta suspendido: solo el Dueno y el Encargado pueden entrar.',
+      );
     }
 
     return handler({ ...ctx, permissions, branchId });

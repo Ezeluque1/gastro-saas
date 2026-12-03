@@ -18,7 +18,7 @@ import { SESSION_COOKIE_NAME, authModule } from '../../auth/index.js';
 import { platformModule } from '../../platform/index.js';
 import { createTenantSchema, tenantsModule } from '../../tenants/index.js';
 import type { EffectivePermissions, Permission } from '../index.js';
-import { usersModule } from '../index.js';
+import { canUseSuspendedTenant, usersModule } from '../index.js';
 
 /**
  * Lo compartido por las pruebas del modulo `users`.
@@ -48,6 +48,7 @@ export const policy: PermissionPolicy<EffectivePermissions, Permission> = {
   validateSession: authModule.validateSession,
   loadPermissions: usersModule.loadPermissions,
   can: usersModule.can,
+  canUseSuspendedTenant,
 };
 
 /**
@@ -216,6 +217,18 @@ export async function darPermisoAlRol(
     await tx.rolePermission.create({
       data: { tenantId: local.tenantId, roleId: role.id, permissionCode: permission },
     });
+  });
+}
+
+/**
+ * Cambia el estado del local.
+ *
+ * Con SQL directo y no con el cliente: cambiar el estado de un local es del
+ * panel de plataforma (fase 8) y no hay endpoint que lo haga.
+ */
+export async function cambiarEstado(local: LocalListo, estado: string): Promise<void> {
+  await withTenant(local.tenantId, async (tx) => {
+    await tx.$executeRawUnsafe('UPDATE tenants SET status = $1::tenant_status', estado);
   });
 }
 
