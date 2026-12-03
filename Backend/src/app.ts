@@ -3,8 +3,9 @@ import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 
 import { config } from './config/index.js';
-import { authModule } from './modules/auth/index.js';
+import { SESSION_COOKIE_NAME, authModule } from './modules/auth/index.js';
 import { healthModule } from './modules/health/index.js';
+import { createUsersRouter } from './modules/users/index.js';
 import {
   errorHandler,
   generalRateLimit,
@@ -106,6 +107,16 @@ export function createApp(options: AppOptions = {}): Express {
   // `auth` va primero: la activacion y el login son publicos, y el resto de los
   // modulos (fase 2 en adelante) se apoyan en su sesion.
   app.use(authModule.routes);
+
+  // `users` va despues, y su router se arma aca y no en su modulo: necesita
+  // validar la sesion, que es de `auth`, y `auth` ya importa a `users` para
+  // calcular los permisos de /auth/me. Cablearlo adentro cerraria el ciclo.
+  app.use(
+    createUsersRouter({
+      validateSession: authModule.validateSession,
+      cookieName: SESSION_COOKIE_NAME,
+    }),
+  );
 
   for (const router of options.routers ?? []) {
     app.use(router);

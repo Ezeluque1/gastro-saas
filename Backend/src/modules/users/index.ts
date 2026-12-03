@@ -1,6 +1,10 @@
 // Interfaz publica del modulo `users`.
-export { usersModule, createUsersModule } from './users.module.js';
+export { usersModule, createUsersModule, createUsersRouter } from './users.module.js';
 export type { UsersModule } from './users.module.js';
+
+export { UsersController } from './api/users.controller.js';
+export { usersRouter } from './api/users.router.js';
+export type { UsersRouterDeps } from './api/users.router.js';
 
 export { UsersService } from './application/users.service.js';
 export type { CreatedRoles, CreatedOwner } from './application/users.service.js';
