@@ -33,6 +33,16 @@ export interface EffectivePermissions {
   readonly byBranch: Readonly<Record<string, readonly Permission[]>>;
   /** Si el usuario tiene el rol de Dueno. */
   readonly isOwner: boolean;
+  /**
+   * Claves de plantilla de los roles asignados, sin repetir y ordenadas.
+   * `owner`, `manager`, `cashier`, `courier`; los roles que creo el local no
+   * aportan ninguna.
+   *
+   * Hacen falta para las reglas que miran el ROL y no un permiso: con el local
+   * suspendido solo el Dueno y el Encargado pueden leer, y nadie restablece la
+   * clave de un usuario de rol igual o superior.
+   */
+  readonly templateKeys: readonly string[];
 }
 
 /**
@@ -56,9 +66,15 @@ export function resolveEffectivePermissions(
 ): EffectivePermissions {
   const isOwner = assignments.some((a) => a.templateKey === 'owner');
 
+  const templateKeys = [
+    ...new Set(
+      assignments.map((a) => a.templateKey).filter((key): key is string => key !== null),
+    ),
+  ].sort();
+
   if (isOwner) {
     // Todos los permisos, con alcance total. No se mira role_permissions.
-    return { tenantWide: ALL_PERMISSIONS, byBranch: {}, isOwner: true };
+    return { tenantWide: ALL_PERMISSIONS, byBranch: {}, isOwner: true, templateKeys };
   }
 
   const tenantWide = new Set<Permission>();
@@ -90,6 +106,7 @@ export function resolveEffectivePermissions(
       [...byBranch].map(([branchId, set]) => [branchId, [...set].sort()]),
     ),
     isOwner: false,
+    templateKeys,
   };
 }
 

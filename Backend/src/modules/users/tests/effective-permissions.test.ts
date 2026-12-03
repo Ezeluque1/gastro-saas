@@ -169,3 +169,39 @@ describe('sin asignaciones', () => {
     }
   });
 });
+
+describe('can() frente a permisos efectivos inconsistentes', () => {
+  it('niega un permiso de alcance total aunque venga listado por sucursal', () => {
+    // `resolveEffectivePermissions` ya los saca de `byBranch`, asi que este
+    // objeto no lo puede producir. Se arma a mano a proposito: la guarda de
+    // `can()` es una SEGUNDA defensa, y sin esta prueba se podria borrar sin que
+    // nada se pusiera en rojo (comprobado con una prueba de mutacion).
+    //
+    // Importa porque `can()` es publico: cualquier modulo puede llamarlo con
+    // permisos que armo por su cuenta.
+    for (const permission of TENANT_WIDE_PERMISSIONS) {
+      const inconsistentes = {
+        tenantWide: [],
+        byBranch: { [SUCURSAL_A]: [permission] },
+        isOwner: false,
+        templateKeys: ['manager'],
+      };
+
+      expect(can(inconsistentes, permission, SUCURSAL_A), permission).toBe(false);
+    }
+  });
+
+  it('un permiso por sucursal si se concede desde byBranch', () => {
+    // El contraste del caso de arriba: lo que niega no es "venir de byBranch",
+    // es ser de alcance total.
+    const efectivos = {
+      tenantWide: [],
+      byBranch: { [SUCURSAL_A]: ['orders.view' as Permission] },
+      isOwner: false,
+      templateKeys: ['cashier'],
+    };
+
+    expect(can(efectivos, 'orders.view', SUCURSAL_A)).toBe(true);
+    expect(can(efectivos, 'orders.view', SUCURSAL_B)).toBe(false);
+  });
+});

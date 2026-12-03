@@ -5,9 +5,10 @@ export type { UsersModule } from './users.module.js';
 export { UsersService } from './application/users.service.js';
 export type { CreatedRoles, CreatedOwner } from './application/users.service.js';
 
-// El puerto se exporta para poder inyectar un doble al construir el service en
-// una prueba.
+// Los puertos se exportan para poder inyectar un doble al construir el service
+// o la politica de permisos en una prueba.
 export type { UserRepository } from './domain/user.repository.js';
+export type { PermissionsRepository } from './domain/permissions.repository.js';
 
 export {
   createActivationToken,
