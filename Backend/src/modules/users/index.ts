@@ -3,16 +3,31 @@ export { usersModule, createUsersModule, createUsersRouter } from './users.modul
 export type { UsersModule } from './users.module.js';
 
 export { UsersController } from './api/users.controller.js';
+export { RolesController } from './api/roles.controller.js';
 export { usersRouter } from './api/users.router.js';
 export type { UsersRouterDeps } from './api/users.router.js';
 
 export { UsersService } from './application/users.service.js';
+export { RolesService } from './application/roles.service.js';
 export type { CreatedRoles, CreatedOwner } from './application/users.service.js';
 
 // Los puertos se exportan para poder inyectar un doble al construir el service
 // o la politica de permisos en una prueba.
 export type { UserRepository } from './domain/user.repository.js';
 export type { PermissionsRepository } from './domain/permissions.repository.js';
+export type {
+  RolesRepository,
+  RoleSummary,
+  RoleDetail,
+} from './domain/roles.repository.js';
+
+export {
+  canEditPermissions,
+  canDelete,
+  canRename,
+  systemRoleLockedError,
+  roleInUseError,
+} from './domain/roles.js';
 
 export {
   createActivationToken,

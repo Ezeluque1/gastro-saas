@@ -75,11 +75,22 @@ model Role {
 
   name String @db.VarChar(60)
 
-  /// Rol de sistema: protegido, no se puede borrar ni renombrar.
+  /// Rol de sistema: no se puede BORRAR. El codigo lo busca por su
+  /// `template_key` para calcular permisos y para decidir quien entra con el
+  /// local suspendido, asi que un local sin su rol `owner` quedaria sin Dueno
+  /// posible.
+  ///
+  /// Renombrarlo SI se puede, y es para lo que existe `template_key`: un local
+  /// que le dice "Cajero" al Recepcionista tiene que poder. (Corregido al
+  /// implementar la fase 2.2: este comentario decia "ni renombrar", lo que
+  /// dejaba sin sentido a `template_key`. La tabla de endpoints del documento
+  /// solo pide `system_role_locked` en el DELETE y en el PUT de permisos del
+  /// Dueno, nunca en el PATCH del nombre.)
   ///
   /// El Dueno ademas NO guarda sus permisos fila por fila en
   /// role_permissions: se calculan en el codigo, asi un permiso nuevo del
-  /// catalogo le llega solo sin necesidad de migrar datos.
+  /// catalogo le llega solo sin necesidad de migrar datos. Por eso el PUT de
+  /// permisos sobre el rol Dueno responde 422 `system_role_locked`.
   isSystem Boolean @default(false) @map("is_system")
 
   /// Clave estable para reconocer los roles de la plantilla desde el codigo

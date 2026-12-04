@@ -9,3 +9,4 @@ export {
   disconnectDatabase,
 } from './with-tenant.js';
 export type { Tx } from './tx.js';
+export { isUniqueViolation, isForeignKeyViolation } from './errors.js';
