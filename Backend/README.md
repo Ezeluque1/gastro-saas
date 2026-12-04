@@ -14,8 +14,8 @@ punta: se da de alta un local, el Dueño activa su cuenta, entra, consulta `/me`
 cambia su clave, la recupera por código y administra sus sesiones.
 
 En curso la **Fase 2**, cortada en cuatro: **2.1** (el chequeo de permisos y el
-catálogo) cerrada; siguen 2.2 (roles), 2.3 (usuarios) y 2.4 (sucursales,
-ajustes y medios de pago).
+catálogo) y **2.2** (roles y la escritura de auditoría) cerradas; siguen 2.3
+(usuarios) y 2.4 (sucursales, ajustes y medios de pago).
 
 ## Arranque
 
@@ -26,7 +26,7 @@ y Docker.
 cp .env.example .env
 cp .env.test.example .env.test
 npm install
-npm run test:local          # levanta Postgres, migra y corre las 273 pruebas
+npm run test:local          # levanta Postgres, migra y corre las 332 pruebas
 ```
 
 `test:local` es el comando que levanta todo: arranca el contenedor, espera su
@@ -270,6 +270,32 @@ validar la sesión, que es de `auth`, y `auth` ya importa a `users` para calcula
 los permisos de `/auth/me`. Cablearlo adentro cerraría un ciclo entre dos
 singletons que se evalúan al importar, y eso revienta por TDZ lejos de la causa.
 
+**La auditoría se escribe dentro de la transacción del cambio.** Es lo contrario
+de `afterCommit`: ahí van los efectos externos (un email), y lo que se busca es
+que salgan recién cuando el cambio ya está firme. Acá se busca lo opuesto — que
+el cambio y su rastro se confirmen o se reviertan **juntos**. Un rastro de un
+cambio que nunca pasó es peor que no tener rastro, porque el Dueño leería algo
+falso en una tabla que a propósito no se puede corregir.
+
+La **redacción de secretos** la hace `AuditService` y no el llamador. Si
+dependiera de que cada uno se acuerde, el día que alguno se olvide el hash queda
+escrito donde no se puede borrar y encima a la vista de cualquiera con
+`audit.view`. El repositorio solo expone `append`: no hay update ni delete,
+porque no tener el método es más fuerte que acordarse de no llamarlo.
+
+**Ediciones simultáneas: la `version` va en el `WHERE`.** `UPDATE ... SET ...,
+version = version + 1 WHERE id = ? AND version = ?`; si no afecta ninguna fila,
+es 409 `version_conflict` con la `currentVersion` para que el cliente recargue
+sin adivinar. No se consulta la versión antes de escribir: entre leer y escribir
+otra request puede meterse. Olvidarse la `version` es **400 y no 409** — si
+pasara sin más, omitirla sería la forma de saltear el control.
+
+El mismo criterio para la unicidad: en vez de preguntar "¿existe este nombre?" y
+después insertar, se intenta y se interpreta el error del índice único
+(`isUniqueViolation` en `shared/db/errors.ts`, que mira el `code` de Prisma por
+estructura para no abrirle la puerta al cliente generado fuera de `shared/db`).
+Un chequeo previo deja una ventana donde dos requests pasan las dos.
+
 **La suspensión del local son dos reglas, en dos lugares.**
 `tenantWriteGuard()` frena las escrituras de todos y decide por método HTTP, sin
 transacción. `permissionRoute` limita las **lecturas** al Dueño y al Encargado, y
@@ -430,10 +456,10 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   Queda anotado y **no** inventado en la 2.1: decidir si el servidor debe
   rechazar el resto de las rutas es una regla de producto, no un detalle de
   implementación.
-- **Escritura de auditoría.** El documento pide auditar los cambios de permisos
-  y los restablecimientos de clave. La tabla `audit_log` existe desde la Fase
-  1.1 y **nadie escribe en ella**: el escritor nace en la 2.2, con el primer
-  `PUT /roles/{id}/permissions`. La lectura del historial es Fase 7.
+- **Lectura del historial de auditoría.** El escritor ya está (Fase 2.2) y los
+  cambios de roles dejan su rastro, pero `GET /audit-log` —la pantalla que el
+  Dueño consulta, con paginación por cursor— es Fase 7. Hoy el rastro existe y
+  no se puede leer por la API.
 - **Límites en memoria.** Los de login y de recuperación de clave viven en el
   proceso. Alcanza porque el MVP corre **una** instancia; con varias, cada
   límite se multiplica por la cantidad de instancias y hay que moverlos a la

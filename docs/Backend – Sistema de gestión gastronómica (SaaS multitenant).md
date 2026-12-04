@@ -365,6 +365,12 @@ Estados del pedido: `received`, `preparing`, `ready`, `on_the_way`, `delivered`,
 | --- | --- | --- |
 | `audit_log` | tenant, usuario, entidad, id, acción, antes y después (jsonb), fecha | Cambios de precios, permisos, reaperturas de caja y ediciones de pedidos |
 
+**Cómo se escribe (decidido al implementar la fase 2.2).** La entrada va **dentro de la misma transacción** que el cambio que registra, no después. Es lo contrario de `afterCommit`, que existe para los efectos externos como un email: acá lo que se busca es que el cambio y su rastro se confirmen o se reviertan **juntos**. Un rastro de un cambio que nunca pasó es peor que no tener rastro, porque el Dueño leería algo falso en una tabla que a propósito no se puede corregir.
+
+La **redacción de secretos** la hace el caso de uso de auditoría y no quien la llama. Si dependiera de que cada llamador se acuerde, el día que alguno se olvide el hash queda escrito donde no se puede borrar y encima a la vista de cualquiera con `audit.view`. Tapa `passwordHash`, `password`, los hashes de token y de código, y sus variantes en `snake_case`, recursando en objetos y arreglos.
+
+El repositorio solo expone `append`: no hay update ni delete, porque no tener el método es más fuerte que acordarse de no llamarlo.
+
 ### Tablas y columnas que suman las decisiones de plataforma
 
 | Tabla o columna | Qué agrega | Notas |
@@ -913,8 +919,8 @@ Esta sección lista los endpoints de cada módulo. Las rutas son relativas a `/l
 | `DELETE /users/{id}/sessions` | `users.manage` | Cierra todas las sesiones del usuario sin cambiar su clave. |
 | `GET /roles` | `roles.manage` |  |
 | `GET /roles/{id}` | `roles.manage` | Con sus permisos. |
-| `POST /roles`, `PATCH /roles/{id}` | `roles.manage` | Nombre del rol, con `version` en el `PATCH`. |
-| `PUT /roles/{id}/permissions` | `roles.manage` | `{ permissions: [codigo], version }`. Reemplaza el conjunto. 422 `system_role_locked` con el rol Dueño, cuyos permisos se calculan en el código. |
+| `POST /roles`, `PATCH /roles/{id}` | `roles.manage` | Nombre del rol, con `version` en el `PATCH`. **Precisado al implementar la fase 2.2:** renombrar un rol de **sistema** está permitido, incluido el Dueño — es para lo que existe `roles.template_key`, la clave estable que el código usa "independiente del nombre, que el Dueño puede cambiar". El comentario de `isSystem` en el esquema decía "no se puede borrar ni renombrar" y dejaba sin sentido a `template_key`; ganó esta tabla y el comentario se corrigió. Un rol que crea el local nunca es de sistema ni tiene clave de plantilla, y el cuerpo no los puede fijar: el esquema es estricto, así que mandarlos da 400. |
+| `PUT /roles/{id}/permissions` | `roles.manage` | `{ permissions: [codigo], version }`. Reemplaza el conjunto. 422 `system_role_locked` con el rol Dueño, cuyos permisos se calculan en el código. **Precisado en la fase 2.2:** el bloqueo es solo del Dueño, no de todo rol de sistema — Encargado, Recepcionista y Delivery sí se editan, como dice "Catálogo inicial de permisos". Un código que no está en el catálogo da 400 y no se guarda ninguno de la lista; los repetidos se descartan (es un conjunto); la lista vacía se acepta. El cambio rige en la próxima request, porque los permisos se leen en cada una y no se guardan en la sesión. |
 | `DELETE /roles/{id}` | `roles.manage` | 422 `role_in_use` si tiene usuarios asignados y `system_role_locked` si es un rol de sistema. |
 | `GET /permissions` | `roles.manage` | Catálogo fijo de permisos con su descripción. Cada uno trae además `tenantWide`: **precisado al implementar la fase 2.1**, porque el editor de roles lo necesita para no ofrecer una asignación por sucursal de un permiso de alcance total, que se guardaría y después no concedería nada. |
 
