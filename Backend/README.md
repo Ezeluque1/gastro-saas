@@ -7,11 +7,15 @@ Backend (arquitectura y contrato de la API) y el plan de fases. **Si el código 
 los documentos no coinciden, manda el documento** — y hay que actualizar el
 documento si algo cambió al implementarlo.
 
-Estado actual: **Fase 0**, **1.1** (esquema y aislamiento), **1.2**
-(`create_tenant`) y **1.3** (activación, login y sesiones) cerradas. Con eso el
-entregable de la Fase 1 funciona de punta a punta: se da de alta un local, el
-Dueño activa su cuenta, entra y consulta `/me`. Sigue la 1.4 (cambio de clave,
-clave temporal, recuperación por email y estados del local).
+Estado actual: **Fase 1 cerrada** — 1.1 (esquema y aislamiento), 1.2
+(`create_tenant`), 1.3 (activación, login y sesiones) y 1.4 (ciclo de vida de la
+clave, sesiones propias y local suspendido). Su entregable funciona de punta a
+punta: se da de alta un local, el Dueño activa su cuenta, entra, consulta `/me`,
+cambia su clave, la recupera por código y administra sus sesiones.
+
+En curso la **Fase 2**, cortada en cuatro: **2.1** (el chequeo de permisos y el
+catálogo) cerrada; siguen 2.2 (roles), 2.3 (usuarios) y 2.4 (sucursales,
+ajustes y medios de pago).
 
 ## Arranque
 
@@ -22,7 +26,7 @@ y Docker.
 cp .env.example .env
 cp .env.test.example .env.test
 npm install
-npm run test:local          # levanta Postgres, migra y corre las 180 pruebas
+npm run test:local          # levanta Postgres, migra y corre las 273 pruebas
 ```
 
 `test:local` es el comando que levanta todo: arranca el contenedor, espera su
@@ -236,6 +240,46 @@ dependía del tiempo.
 como respaldo, en todas las escrituras **incluido el login** (existe el CSRF de
 login). Sin ninguna de las dos señales, se rechaza.
 
+**Permisos: un tercer envoltorio, por la misma razón que los otros dos.**
+`puede(usuario, permiso, sucursal)` lee `user_branch_roles` y
+`role_permissions`, y esas lecturas necesitan la transacción del local: sin
+`app.tenant_id` fijado, RLS no devuelve ninguna fila. Un middleware corre
+**antes** de `withTenant()`, así que no tiene con qué leer. De ahí
+`permissionRoute` (`shared/http/permission-route.ts`), construido sobre
+`sessionRoute`:
+
+```
+tenantRoute      abre la transacción
+sessionRoute     + valida la sesión dentro de la transacción
+permissionRoute  + carga los permisos y verifica, dentro de la misma
+```
+
+Cada ruta declara **de dónde sale la sucursal**: `tenantWide` para los permisos
+de alcance total, o `branchFromQuery` / `branchFromParams`. No hay valor por
+defecto, y un `branchId` ausente donde se esperaba no concede nada — falla
+cerrado, en vez de adivinar "la primera sucursal del usuario".
+
+El envoltorio es genérico sobre dos tipos y la política se inyecta, porque
+`shared/` no depende de ningún módulo. El segundo tipo es el que paga: el módulo
+`users` ata el código de permiso al catálogo, así que **una ruta que exija un
+permiso inexistente no compila**. Sin eso el error aparecería en producción como
+un permiso que nadie tiene.
+
+El router de `users` se arma en `src/app.ts` y no en su propio módulo: necesita
+validar la sesión, que es de `auth`, y `auth` ya importa a `users` para calcular
+los permisos de `/auth/me`. Cablearlo adentro cerraría un ciclo entre dos
+singletons que se evalúan al importar, y eso revienta por TDZ lejos de la causa.
+
+**La suspensión del local son dos reglas, en dos lugares.**
+`tenantWriteGuard()` frena las escrituras de todos y decide por método HTTP, sin
+transacción. `permissionRoute` limita las **lecturas** al Dueño y al Encargado, y
+decide por clave de plantilla (`owner`, `manager`) porque la suspensión es una
+decisión comercial sobre quién sigue operando: un rol que el Dueño cree con
+todos los permisos tampoco entra. El permiso se verifica **primero** y la
+suspensión después, así la respuesta solo cambia donde la suspensión cambió algo
+— a quien nunca tuvo el permiso se le sigue contestando `permission_denied`, en
+vez de hacerle creer que resolviendo la deuda podría entrar.
+
 **Los dos lugares para los efectos que no pueden pasar antes del commit.**
 `beforeSend` corre con la transacción confirmada y justo antes de escribir la
 respuesta: cookies y cabeceras. `afterCommit` corre con la respuesta ya enviada:
@@ -343,17 +387,25 @@ ni `domain/` porque no tiene lógica ni datos propios.
 Ninguno bloquea el desarrollo. El paso a paso está en
 [`../docs/pendientes-fase-0.md`](../docs/pendientes-fase-0.md).
 
-- **Bug: un `POST` sin cuerpo que declara `Content-Type: application/json` da 415.** Encontrado al verificar la fase 1.4 a mano, con `curl -X POST
-/auth/logout -H Content-Type:application/json` y sin `-d`. `jsonOnly()`
-  contempla el `POST` sin cuerpo **y sin** `Content-Type`, pero cuando la
-  cabecera está y el cuerpo no, `req.is('application/json')` devuelve `null` —
-  Express responde eso cuando la request no tiene cuerpo — y el middleware lo
-  trata como tipo no soportado. Importa porque es exactamente lo que manda
-  `fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' } })`
-  sin `body`, que es una llamada de frontend realista para `logout`. No se
-  corrigió acá para no mezclar un arreglo con la fase; es anterior a 1.4 (viene
-  de `jsonOnly`, Fase 0). Las pruebas no lo detectan porque supertest manda
-  `Content-Length: 0`, y con eso `req.is()` sí responde.
+- **Bug menor: un `POST` sin cuerpo, con `Content-Type: application/json` y
+  **sin** `Content-Length`, responde 415.** `jsonOnly()` contempla el `POST` sin
+  cuerpo _y sin_ `Content-Type`, pero cuando la cabecera está y no hay forma de
+  saber si hay cuerpo, `req.is('application/json')` devuelve `null` — Express
+  responde eso cuando la request no declara `Content-Length` ni
+  `Transfer-Encoding` — y el middleware lo trata como tipo no soportado. Un
+  `POST` así es válido según RFC 9110.
+
+  **Alcance real, medido:** `curl -X POST -H Content-Type:application/json` sin
+  `-d` da 415; el mismo pedido agregando `Content-Length: 0` pasa. Los clientes
+  que mandan `Content-Length: 0` **no** están afectados, y `fetch` es uno de
+  ellos (verificado: manda `content-length: 0`). Así que el frontend no lo va a
+  ver: muerde a clientes escritos a mano y a herramientas tipo `curl`.
+
+  Encontrado al verificar la fase 1.4 a mano. No se corrigió acá para no
+  mezclar un arreglo con la fase; es anterior a 1.4 (viene de `jsonOnly`,
+  Fase 0). Las pruebas automáticas no lo detectan porque supertest manda
+  `Content-Length: 0`.
+
 - **Envío real de email.** `shared/email` registra en el log en vez de enviar.
   Conectar Resend necesita dominio verificado y es Fase 8. Hasta entonces, el
   Dueño no puede recuperar su clave sin que alguien le lea el log: es la
@@ -366,11 +418,22 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   respetan en el login y se apagan al cambiar la clave, pero nada las **genera**
   todavía: eso nace con `POST /users` y el restablecimiento que hace el
   Encargado, en la Fase 2.
-- **Lectura por rol con el local suspendido.** El documento pide que solo entren
-  el Dueño y el Encargado. Hoy se bloquean las escrituras y nada más: la parte
-  de lectura es una decisión por rol, necesita los roles en el contexto de la
-  sesión y va con `puede()` en la Fase 2. No cambia nada en la práctica porque
-  todavía no hay rutas de lectura de negocio.
+- **Falta la columna `version` en `branches`.** El plan de desarrollo pide
+  control de ediciones simultáneas con `version`, y `users`, `roles` y
+  `tenant_settings` la tienen; `branches` no. Encontrado al explorar la Fase
+  2.1. La migración va en la 2.4, que es la que expone `PATCH /branches/{id}`:
+  hoy no hay endpoint que edite una sucursal, así que no se puede perder nada.
+- **`must_change_password` no se hace cumplir del lado del servidor.** El
+  documento solo dice que el login "responde `mustChangePassword: true`": es una
+  señal para el frontend, y no define ningún bloqueo. O sea que un usuario con
+  clave temporal puede hoy usar la API sin cambiarla, si saltea la pantalla.
+  Queda anotado y **no** inventado en la 2.1: decidir si el servidor debe
+  rechazar el resto de las rutas es una regla de producto, no un detalle de
+  implementación.
+- **Escritura de auditoría.** El documento pide auditar los cambios de permisos
+  y los restablecimientos de clave. La tabla `audit_log` existe desde la Fase
+  1.1 y **nadie escribe en ella**: el escritor nace en la 2.2, con el primer
+  `PUT /roles/{id}/permissions`. La lectura del historial es Fase 7.
 - **Límites en memoria.** Los de login y de recuperación de clave viven en el
   proceso. Alcanza porque el MVP corre **una** instancia; con varias, cada
   límite se multiplica por la cantidad de instancias y hay que moverlos a la

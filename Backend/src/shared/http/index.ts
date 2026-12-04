@@ -29,6 +29,18 @@ export type {
   SessionHandler,
   RouteResult,
 } from './route-context.js';
+export {
+  permissionRoute,
+  tenantWide,
+  branchFromQuery,
+  branchFromParams,
+} from './permission-route.js';
+export type {
+  BranchResolver,
+  PermissionPolicy,
+  PermissionContext,
+  PermissionHandler,
+} from './permission-route.js';
 export { validate, strict, type RequestSchemas } from './validate.js';
 export {
   paginationQuerySchema,

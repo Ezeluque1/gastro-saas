@@ -30,6 +30,10 @@ import { readCookie } from './cookies.js';
  * ("si todo salio bien se confirma la transaccion" y despues "la respuesta
  * sale").
  *
+ * El tercer envoltorio de esta familia, `permissionRoute`, esta en
+ * `permission-route.ts`: suma la verificacion de permisos por la misma razon
+ * (leer los roles necesita la transaccion del local).
+ *
  * docs/Backend: "Ciclo de una request" y "Prisma y el contexto de tenant".
  */
 

@@ -1,4 +1,21 @@
+import type { Router } from 'express';
+
+import type { Tx } from '../../shared/db/index.js';
+import type { PermissionPolicy, SessionInfo } from '../../shared/http/index.js';
+import { tenantsModule } from '../tenants/index.js';
+
+import { UsersController } from './api/users.controller.js';
+import { usersRouter } from './api/users.router.js';
 import { UsersService } from './application/users.service.js';
+import {
+  can,
+  canUseSuspendedTenant,
+  resolveEffectivePermissions,
+  type EffectivePermissions,
+} from './domain/effective-permissions.js';
+import type { Permission } from './domain/permissions.js';
+import type { PermissionsRepository } from './domain/permissions.repository.js';
+import { PrismaPermissionsRepository } from './infrastructure/prisma-permissions.repository.js';
 import { PrismaUserRepository } from './infrastructure/prisma-user.repository.js';
 
 /**
@@ -8,10 +25,67 @@ import { PrismaUserRepository } from './infrastructure/prisma-user.repository.js
  */
 export interface UsersModule {
   readonly service: UsersService;
+  /**
+   * La mitad de `puede()` que sabe leer: carga los permisos efectivos del
+   * usuario dentro de la transaccion del local.
+   *
+   * Se exporta para que las rutas protegidas de cualquier modulo la pasen a
+   * `permissionRoute` (shared/http), que es generica y no conoce este modulo.
+   */
+  readonly loadPermissions: (tx: Tx, userId: string) => Promise<EffectivePermissions>;
+  /** La otra mitad: evalua. Es `can()` del dominio, sin envolver. */
+  readonly can: typeof can;
+}
+
+/**
+ * Lee las asignaciones y las pasa por la regla del dominio.
+ *
+ * La regla (el Dueno tiene todo por calculo, los permisos de alcance total solo
+ * valen con asignacion global) vive en `resolveEffectivePermissions` y no se
+ * repite aca.
+ */
+function makeLoadPermissions(permissions: PermissionsRepository) {
+  return async (tx: Tx, userId: string): Promise<EffectivePermissions> =>
+    resolveEffectivePermissions(await permissions.loadAssignments(tx, userId));
 }
 
 export function createUsersModule(): UsersModule {
-  return { service: new UsersService(new PrismaUserRepository()) };
+  return {
+    service: new UsersService(new PrismaUserRepository()),
+    loadPermissions: makeLoadPermissions(new PrismaPermissionsRepository()),
+    can,
+  };
 }
 
 export const usersModule = createUsersModule();
+
+/**
+ * Arma las rutas del modulo.
+ *
+ * **Por que esto no es `usersModule.routes`.** Las rutas necesitan validar la
+ * sesion, y eso lo sabe hacer `auth` — que ya importa a `users` para calcular
+ * los permisos de `/auth/me`. Si este modulo importara `authModule`, el ciclo
+ * seria real, y con dos singletons que se evaluan al importar
+ * (`export const authModule = createAuthModule()`) reventaria por TDZ: un error
+ * de "no se puede acceder antes de inicializar", lejos de la causa.
+ *
+ * Asi que la dependencia va al reves: `src/app.ts`, que importa los dos
+ * modulos, le pasa `authModule.validateSession`.
+ */
+export function createUsersRouter(deps: {
+  validateSession: (tx: Tx, token: string) => Promise<SessionInfo | null>;
+  cookieName: string;
+}): Router {
+  const policy: PermissionPolicy<EffectivePermissions, Permission> = {
+    cookieName: deps.cookieName,
+    validateSession: deps.validateSession,
+    loadPermissions: usersModule.loadPermissions,
+    can: usersModule.can,
+    canUseSuspendedTenant,
+  };
+
+  return usersRouter(new UsersController(), {
+    resolveTenant: (slug) => tenantsModule.service.resolveBySlug(slug),
+    policy,
+  });
+}

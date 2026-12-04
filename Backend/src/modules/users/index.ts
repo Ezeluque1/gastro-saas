@@ -1,13 +1,18 @@
 // Interfaz publica del modulo `users`.
-export { usersModule, createUsersModule } from './users.module.js';
+export { usersModule, createUsersModule, createUsersRouter } from './users.module.js';
 export type { UsersModule } from './users.module.js';
+
+export { UsersController } from './api/users.controller.js';
+export { usersRouter } from './api/users.router.js';
+export type { UsersRouterDeps } from './api/users.router.js';
 
 export { UsersService } from './application/users.service.js';
 export type { CreatedRoles, CreatedOwner } from './application/users.service.js';
 
-// El puerto se exporta para poder inyectar un doble al construir el service en
-// una prueba.
+// Los puertos se exportan para poder inyectar un doble al construir el service
+// o la politica de permisos en una prueba.
 export type { UserRepository } from './domain/user.repository.js';
+export type { PermissionsRepository } from './domain/permissions.repository.js';
 
 export {
   createActivationToken,
@@ -29,7 +34,11 @@ export {
 } from './domain/permissions.js';
 export type { Permission, RoleTemplate, RoleTemplateKey } from './domain/permissions.js';
 
-export { resolveEffectivePermissions, can } from './domain/effective-permissions.js';
+export {
+  resolveEffectivePermissions,
+  can,
+  canUseSuspendedTenant,
+} from './domain/effective-permissions.js';
 export type {
   RoleAssignment,
   EffectivePermissions,
