@@ -2,10 +2,13 @@ import type { Router } from 'express';
 
 import type { Tx } from '../../shared/db/index.js';
 import type { PermissionPolicy, SessionInfo } from '../../shared/http/index.js';
+import { auditModule } from '../audit/index.js';
 import { tenantsModule } from '../tenants/index.js';
 
+import { RolesController } from './api/roles.controller.js';
 import { UsersController } from './api/users.controller.js';
 import { usersRouter } from './api/users.router.js';
+import { RolesService } from './application/roles.service.js';
 import { UsersService } from './application/users.service.js';
 import {
   can,
@@ -16,6 +19,7 @@ import {
 import type { Permission } from './domain/permissions.js';
 import type { PermissionsRepository } from './domain/permissions.repository.js';
 import { PrismaPermissionsRepository } from './infrastructure/prisma-permissions.repository.js';
+import { PrismaRolesRepository } from './infrastructure/prisma-roles.repository.js';
 import { PrismaUserRepository } from './infrastructure/prisma-user.repository.js';
 
 /**
@@ -84,7 +88,11 @@ export function createUsersRouter(deps: {
     canUseSuspendedTenant,
   };
 
-  return usersRouter(new UsersController(), {
+  const roles = new RolesController(
+    new RolesService(new PrismaRolesRepository(), auditModule.service),
+  );
+
+  return usersRouter(new UsersController(), roles, {
     resolveTenant: (slug) => tenantsModule.service.resolveBySlug(slug),
     policy,
   });
