@@ -13,10 +13,13 @@ clave, sesiones propias y local suspendido). Su entregable funciona de punta a
 punta: se da de alta un local, el Dueño activa su cuenta, entra, consulta `/me`,
 cambia su clave, la recupera por código y administra sus sesiones.
 
-En curso la **Fase 2**, cortada en cuatro: **2.1** (el chequeo de permisos y el
-catálogo), **2.2** (roles y la escritura de auditoría) y **2.3** (usuarios,
-claves temporales y quién restablece a quién) cerradas; sigue 2.4 (sucursales,
-ajustes y medios de pago).
+**Fase 2 cerrada**, en cuatro partes: 2.1 (el chequeo de permisos y el
+catálogo), 2.2 (roles y la escritura de auditoría), 2.3 (usuarios, claves
+temporales y quién restablece a quién) y 2.4 (sucursales, ajustes y medios de
+pago). Su entregable funciona: el Dueño crea un Encargado y un Recepcionista, y
+las pruebas demuestran que cada rol hace solo lo que le corresponde.
+
+Sigue la **Fase 3**: catálogo y precios.
 
 ## Arranque
 
@@ -27,7 +30,7 @@ y Docker.
 cp .env.example .env
 cp .env.test.example .env.test
 npm install
-npm run test:local          # levanta Postgres, migra y corre las 414 pruebas
+npm run test:local          # levanta Postgres, migra y corre las 519 pruebas
 ```
 
 `test:local` es el comando que levanta todo: arranca el contenedor, espera su
@@ -271,6 +274,35 @@ validar la sesión, que es de `auth`, y `auth` ya importa a `users` para calcula
 los permisos de `/auth/me`. Cablearlo adentro cerraría un ciclo entre dos
 singletons que se evalúan al importar, y eso revienta por TDZ lejos de la causa.
 
+**Rutas de sola sesión.** La tabla de endpoints marca varias lecturas como
+"Sesión" y no con un permiso del catálogo: el local, sus sucursales, sus ajustes
+y sus medios de pago. Sin eso el frontend no puede ni dibujar la pantalla, y al
+cobrar hay que poder elegir un medio de pago.
+
+Para eso está `authenticatedRoute`. La primera versión usaba un permiso que
+todos los roles tienen, y eso era mentir: el día que alguien editara ese rol
+perdería pantallas que no tienen nada que ver. El envoltorio igual carga los
+permisos —el handler los usa para recortar las sucursales al alcance del
+usuario— e igual aplica la regla del local suspendido.
+
+**La política de permisos se arma una vez en `src/app.ts` y se reparte.** Tiene
+que ser ahí: la arma `users`, pero `users` importa a `auth` (para la sesión) y a
+`tenants` (para el slug), y los dos lo importan a él. Ese archivo es el único
+que conoce a los tres sin cerrar ningún ciclo, y tener dos armados de la misma
+política sería pedir que un día difieran.
+
+`tenants` sí usa el **tipo** de los permisos de `users`, con `import type`: con
+`verbatimModuleSyntax` se borra al compilar, así que no queda ningún `require` y
+el grafo en ejecución no cambia. Lo que no se puede traer son valores.
+
+**Los horarios de una sucursal son un arreglo de tramos por día**, no un rango
+único, porque la rotisería típica cierra a la tarde: el turno partido es el caso
+normal. Un `to` menor o igual al `from` cruza la medianoche — sin eso no se
+podría expresar el viernes a la noche, que es el horario más rentable. Los
+tramos se parten en dos intervalos para detectar solapamientos sin casos
+especiales, y los solapamientos se rechazan: un tramo encimado no tiene lectura
+obvia y cada pantalla elegiría distinto.
+
 **La auditoría se escribe dentro de la transacción del cambio.** Es lo contrario
 de `afterCommit`: ahí van los efectos externos (un email), y lo que se busca es
 que salgan recién cuando el cambio ya está firme. Acá se busca lo opuesto — que
@@ -480,11 +512,6 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   que nadie confirmó — y con ella podría pedir el código de recuperación. El
   arreglo correcto es el flujo con confirmación, así que **las dos mitades van
   juntas a la Fase 8**, que es donde entra el envío real.
-- **Falta la columna `version` en `branches`.** El plan de desarrollo pide
-  control de ediciones simultáneas con `version`, y `users`, `roles` y
-  `tenant_settings` la tienen; `branches` no. Encontrado al explorar la Fase
-  2.1. La migración va en la 2.4, que es la que expone `PATCH /branches/{id}`:
-  hoy no hay endpoint que edite una sucursal, así que no se puede perder nada.
 - **`must_change_password` no se hace cumplir del lado del servidor.** El
   documento solo dice que el login "responde `mustChangePassword: true`": es una
   señal para el frontend, y no define ningún bloqueo. O sea que un usuario con
@@ -512,6 +539,36 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   error no tendría arreglo, incluido el onboarding del piloto (Fase 9), que
   justamente carga usuarios en un local real.
 
+- **Los nombres no son únicos en `branches` ni en `payment_methods`.** `roles` y
+  `users` sí tienen índice único; estas dos no, así que un local puede tener dos
+  sucursales "Centro" o dos medios "Efectivo". Elegir en una lista con dos
+  iguales es confuso. No se agregó la restricción porque ni el documento ni el
+  esquema la piden, y agregarla es un cambio de contrato: hay una prueba en cada
+  módulo que **afirma el comportamiento actual**, así que si se decide agregarla,
+  esas pruebas se ponen en rojo y hay que cambiarlas a propósito.
+- **Se pueden dar de baja TODOS los medios de pago**, y el local queda sin forma
+  de cobrar. Misma situación que arriba: no hay un `last_payment_method` en el
+  documento, y hay una prueba que lo deja registrado. La regla análoga sí existe
+  para sucursales (`last_branch`) y para el último Dueño (`last_owner`), porque
+  ésas se acordaron explícitamente.
+- **Los medios de pago no tienen `version`.** Son la única entidad editable de la
+  Fase 2 sin control de ediciones simultáneas: la tabla no tiene la columna y la
+  tabla de endpoints no la pide. Tienen dos campos y se tocan una vez al dar de
+  alta el local, así que la ventana es teórica — pero es una asimetría y conviene
+  saberla.
+- **`branch_in_use` todavía no verifica nada.** El documento pide 422
+  `branch_in_use` al dar de baja una sucursal con caja abierta o pedidos en
+  curso, y esas tablas no existen (`cash_sessions` es Fase 6, `orders` es Fase
+  5). El endpoint ya existe y el lugar donde entra el chequeo está marcado en
+  `canDeactivateBranch`; cuando esas fases lleguen, se suma ahí y el endpoint no
+  cambia.
+- **`prisma migrate dev` no funciona en este entorno.** Necesita una base sombra,
+  y en Postgres 15+ el rol migrador no tiene CREATE sobre el `public` de una base
+  nueva, así que falla con "permission denied for schema public". Las migraciones
+  se escriben a mano y se aplican con `db:deploy`, que es lo que el proyecto ya
+  hacía para su SQL propio. Para una migración grande conviene resolverlo —
+  probablemente con un `shadowDatabaseUrl` apuntando a una base que el rol
+  migrador sí posea.
 - **Límites en memoria.** Los de login y de recuperación de clave viven en el
   proceso. Alcanza porque el MVP corre **una** instancia; con varias, cada
   límite se multiplica por la cantidad de instancias y hay que moverlos a la

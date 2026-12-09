@@ -282,7 +282,19 @@ El modelo cubre el MVP y deja preparado lo que viene después. Las tablas de la 
 | `plans` | nombre, precio base, precio por sucursal extra, `max_branches`, features (jsonb) | Sin `tenant_id` |
 | `tenants` | nombre, slug, `plan_id`, estado (prueba, activo, suspendido), fin de prueba |  |
 | `tenant_settings` | `tenant_id` (único), settings (jsonb) | Moneda, redondeo, monto fijo de envío, tiempos de preparación, alertas de stock, impresión y comportamiento del bot |
-| `branches` | tenant, nombre, dirección, teléfono, horarios (jsonb), activa |  |
+| `branches` | tenant, nombre, dirección, teléfono, horarios (jsonb), activa, `version` |  |
+
+**La forma de los horarios (definida en la fase 2.4).** El documento decía solo "horarios (jsonb)". Es un objeto con las claves `mon` a `sun`, y cada una un **arreglo de tramos** `{ from, to }` en `HH:MM`:
+
+```json
+{ "mon": [{ "from": "11:00", "to": "15:00" }, { "from": "19:30", "to": "00:30" }] }
+```
+
+Un arreglo por día y no un rango único porque la rotisería típica cierra a la tarde: **el turno partido es el caso normal, no la excepción**. Un día ausente o con arreglo vacío significa cerrado. Un `to` menor o igual al `from` **cruza la medianoche**, sin lo cual no se podría expresar el viernes a la noche, que es el horario más rentable del negocio.
+
+Los tramos no se pueden solapar, y se rechazan con 400: un tramo encimado no tiene lectura obvia —el frontend tendría que decidir si suma, si gana el primero o si gana el último, y cada pantalla elegiría distinto—. El fin es exclusivo, así que `11:00`-`15:00` y `15:00`-`19:00` son dos tramos pegados y válidos. Máximo cuatro tramos por día.
+
+**El jsonb de `tenant_settings` (alcance de la fase 2.4).** Se definen **tres** campos: `currency`, `roundTotalTo` (0, 1, 10 o 100 pesos, el "redondeo del local al total") y `fixedDeliveryAmount`. Los demás que lista la tabla de arriba —tiempos de preparación, alertas de stock, impresión y bot— entran en **su** fase, porque ahí se sabe qué forma necesitan; definirlos antes sería inventar nombres que esas fases contradigan. El esquema es estricto, así que un campo no declarado da 400.
 | `payment_methods` | tenant, nombre, tipo (efectivo, tarjeta, transferencia, billetera), activo |  |
 
 ### Usuarios y permisos
@@ -802,6 +814,12 @@ Todos los errores responden `application/problem+json` ([RFC 9457](https://www.r
 | `idempotency_in_progress` | 409 | Misma `Idempotency-Key` cuya primera ejecución sigue en curso. |
 | `idempotency_key_reuse` | 422 | Misma `Idempotency-Key` con un cuerpo distinto. |
 | `invalid_transition` | 422 | Cambio de estado no permitido. Trae `from` y `to`. |
+| `last_owner` | 422 | La operación dejaría al local sin ningún Dueño activo. Vale para la baja de un usuario y para quitarle el rol. **Fase 2.3.** |
+| `cannot_reset_password` | 422 | El rol de quien pide no alcanza para restablecerle la clave al otro. **Fase 2.3**, ver "Quién restablece a quién". |
+| `system_role_locked` | 422 | Rol protegido: no se borra, y los permisos del Dueño no se editan. **Fase 2.2.** |
+| `role_in_use` | 422 | El rol tiene usuarios asignados. Trae `users`. **Fase 2.2.** |
+| `last_branch` | 422 | La baja dejaría al local sin ninguna sucursal activa. **Agregado en la fase 2.4**: el documento solo preveía `branch_in_use`, que es otro motivo —ahí la sucursal está ocupada, acá el local se quedaría sin ninguna—, y reusar ese código haría que el frontend explicara mal lo que pasó. El stock, la caja y los pedidos son por sucursal, así que un local sin sucursales no puede operar. |
+| `plan_limit_reached` | 422 | El plan no admite otra sucursal. Trae `maxBranches`. **Fase 2.4**, se cuenta sobre las ACTIVAS: una dada de baja no ocupa lugar. |
 | Otras reglas de negocio | 422 | Por ejemplo `cash_session_closed` o `backdate_outside_shift`. Cada módulo define las suyas. |
 | `payload_too_large`, `unsupported_media_type` | 413, 415 | Cuerpo sobre el límite, o sin `Content-Type: application/json`. |
 | `rate_limited` | 429 | Demasiados intentos o pedidos. Trae la cabecera `Retry-After`. |
@@ -898,16 +916,16 @@ Esta sección lista los endpoints de cada módulo. Las rutas son relativas a `/l
 
 | Endpoint | Permiso | Notas |
 | --- | --- | --- |
-| `GET /tenant` | Sesión | Nombre, slug, plan, estado y límites (máximo de sucursales). |
-| `GET /settings` | Sesión | Ajustes que usa el frontend: moneda, redondeo, envío fijo, tiempos, alertas, impresión y corte del día. No incluye credenciales. |
-| `PATCH /settings` | `settings.manage` | Con `version`. Incluye los topes de descuento y de egreso. |
-| `GET /branches` | Sesión | Las del alcance del usuario. |
+| `GET /tenant` | Sesión | Nombre, slug, plan, estado y límites (máximo de sucursales). **Fase 2.4:** trae además `branches.active` y `branches.remaining`, para que el frontend no repita la resta al decidir si muestra el botón de crear sucursal. |
+| `GET /settings` | Sesión | Ajustes que usa el frontend: moneda, redondeo, envío fijo, tiempos, alertas, impresión y corte del día. No incluye credenciales. **Implementado en la fase 2.4 con una lista blanca de campos**, y eso es lo que hace cumplir el "no incluye credenciales": lo que esté guardado en el jsonb y no esté declarado, no sale por la API. |
+| `PATCH /settings` | `settings.manage` | Con `version`. Incluye los topes de descuento y de egreso. **Fase 2.4:** pide el cuerpo **completo** —es un reemplazo, no un parche, así que el cliente no puede borrar sin darse cuenta lo que no mandó— y un campo desconocido da 400. La zona horaria se valida contra `Intl`, no contra una lista propia. Los importes viajan como string decimal con dos decimales, incluido el del jsonb. |
+| `GET /branches` | Sesión | Las del alcance del usuario: quien tiene asignación global (`branch_id` nulo) ve todas, y quien la tiene en una sucursal ve solo ésa. **Fase 2.4:** una sucursal fuera del alcance responde 404 y no 403, igual que con RLS — no se puede averiguar qué sucursales tiene el local desde una cuenta que no las ve. |
 | `GET /branches/{id}` | Sesión |  |
-| `POST /branches` | `settings.manage` | 422 `plan_limit_reached` al llegar al máximo del plan. |
-| `PATCH /branches/{id}` | `settings.manage` | Nombre, dirección, teléfono y horarios. |
-| `DELETE /branches/{id}` | `settings.manage` | Baja. 422 `branch_in_use` si tiene caja abierta o pedidos en curso. |
+| `POST /branches` | `settings.manage` | 422 `plan_limit_reached` al llegar al máximo del plan, contado sobre las **activas**. |
+| `PATCH /branches/{id}` | `settings.manage` | Nombre, dirección, teléfono y horarios, con `version`. Pide el cuerpo completo. |
+| `DELETE /branches/{id}` | `settings.manage` | Baja. 422 `branch_in_use` si tiene caja abierta o pedidos en curso, y 422 `last_branch` si es la única activa. La `version` va en la query. **Fase 2.4:** el `branch_in_use` **todavía no se verifica** porque `cash_sessions` es de la Fase 6 y `orders` de la Fase 5, así que no hay nada que consultar; el lugar donde entra está marcado en `canDeactivateBranch`. La baja apaga `active` y no toca `deleted_at`. |
 | `GET /payment-methods` | Sesión |  |
-| `POST /payment-methods`, `PATCH /payment-methods/{id}`, `DELETE /payment-methods/{id}` | `settings.manage` | La baja desactiva el medio y conserva los pagos históricos. |
+| `POST /payment-methods`, `PATCH /payment-methods/{id}`, `DELETE /payment-methods/{id}` | `settings.manage` | La baja desactiva el medio y conserva los pagos históricos. **Fase 2.4:** el `PATCH` cambia **solo el nombre** — el `type` decide si el medio suma al efectivo esperado en caja, y cambiarlo cuando ya hubo pagos dejaría las rendiciones viejas sin explicación; para cambiar de tipo se da de baja y se crea otro. Son la única entidad editable de la Fase 2 **sin `version`**: la tabla no tiene la columna y esta tabla no la pedía. |
 
 #### Usuarios y roles
 

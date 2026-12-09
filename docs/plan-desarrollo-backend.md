@@ -94,7 +94,7 @@ Total del MVP (fases 0 a 9): unas 21 a 24 semanas.
 - **Reactivación de un usuario dado de baja** (`POST /users/{id}/reactivate`), agregada al cerrar la fase 2.3: la baja apaga `active` y no había forma de deshacerla sin tocar la base. Endpoint propio y no un campo del `PATCH`, para que quede en la auditoría igual que la baja.
 - Reglas de seguridad: el Dueño no se puede quedar sin Dueño (`last_owner`), roles del sistema protegidos, límite de sucursales según el plan.
 - Sucursales: alta, edición y horarios. Configuración del local para el frontend (`GET` de ajustes sin credenciales).
-- Control de ediciones simultáneas con la columna `version`.
+- Control de ediciones simultáneas con la columna `version`. **La tenían `users`, `roles` y `tenant_settings` desde la fase 1.1; a `branches` le faltaba y se agregó en la 2.4.** Los medios de pago quedan sin `version`: la tabla no tiene la columna y la tabla de endpoints no la pide.
 
 **Entregable:** el Dueño crea un Encargado y un Recepcionista, y las pruebas demuestran que cada rol solo hace lo que le corresponde, incluido `403 permission_denied` con el permiso faltante.
 
