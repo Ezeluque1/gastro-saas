@@ -15,11 +15,13 @@ import {
 import type { EffectivePermissions, Permission } from '../../users/index.js';
 
 import type { BranchesController } from './branches.controller.js';
+import type { SettingsController } from './settings.controller.js';
 import {
   branchIdParamsSchema,
   createBranchSchema,
   deleteBranchQuerySchema,
   updateBranchSchema,
+  updateSettingsSchema,
 } from './tenants.schemas.js';
 
 /**
@@ -49,6 +51,7 @@ export interface TenantsRouterDeps {
 
 export function tenantsRouter(
   branches: BranchesController,
+  settings: SettingsController,
   deps: TenantsRouterDeps,
 ): Router {
   const router = Router();
@@ -79,6 +82,14 @@ export function tenantsRouter(
     authenticatedRoute(deps.policy, handler);
 
   local.get('/tenant', conSesion(branches.tenant));
+
+  local.get('/settings', conSesion(settings.get));
+
+  local.patch(
+    '/settings',
+    validate({ body: updateSettingsSchema }),
+    conPermiso('settings.manage', settings.update),
+  );
 
   local.get('/branches', conSesion(branches.list));
 

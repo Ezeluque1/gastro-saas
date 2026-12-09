@@ -60,3 +60,22 @@ export type {
   BranchView,
   TenantPlanInfo,
 } from './domain/branch.repository.js';
+
+export { SettingsService } from './application/settings.service.js';
+export { SettingsController } from './api/settings.controller.js';
+
+export {
+  ROUNDING_STEPS,
+  DEFAULT_ROUNDING,
+  DEFAULT_CURRENCY,
+  DEFAULT_PREFERENCES,
+  readPreferences,
+  normalizeAmount,
+} from './domain/settings.js';
+export type { RoundingStep, TenantPreferences, Amount } from './domain/settings.js';
+
+export type {
+  SettingsRepository,
+  SettingsView,
+  SettingsInput,
+} from './domain/settings.repository.js';

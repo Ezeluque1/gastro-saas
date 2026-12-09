@@ -132,3 +132,87 @@ export const deleteBranchQuerySchema = z.strictObject({
 
 export type CreateBranchInput = z.infer<typeof createBranchSchema>;
 export type UpdateBranchInput = z.infer<typeof updateBranchSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Ajustes del local (fase 2.4)                                               */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Un importe en pesos, como string decimal.
+ *
+ * String y no `number`: es la convencion de la API para todo monto, y evita que
+ * un `Decimal` de la base pase por un float del que vuelve con errores de
+ * redondeo. Se aceptan uno o dos decimales, o ninguno, y la base normaliza a
+ * dos.
+ */
+const amountSchema = z
+  .string()
+  .trim()
+  .regex(/^\d{1,12}(\.\d{1,2})?$/, { error: 'Importe como "1250.50", sin signo.' });
+
+/** Un porcentaje de 0 a 100, tambien como string decimal. */
+const percentSchema = z
+  .string()
+  .trim()
+  .regex(/^(100(\.0{1,2})?|\d{1,2}(\.\d{1,2})?)$/, {
+    error: 'Porcentaje de 0 a 100, como "10" o "10.50".',
+  });
+
+/**
+ * Zona horaria IANA.
+ *
+ * Se valida contra el runtime y no contra una lista propia: `Intl` ya sabe que
+ * zonas existen, y una lista a mano quedaria vieja sola.
+ */
+const timezoneSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(64)
+  .refine(
+    (value) => {
+      try {
+        new Intl.DateTimeFormat('en-US', { timeZone: value });
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    { error: 'Zona horaria IANA desconocida, por ejemplo America/Argentina/Cordoba.' },
+  );
+
+const settingsVersionSchema = z.number().int().min(1);
+
+export const updateSettingsSchema = z.strictObject({
+  timezone: timezoneSchema,
+  /** Hora de inicio del dia comercial. Un pedido a la 01:30 es del dia anterior. */
+  businessDayCutoff: z
+    .string()
+    .regex(/^([01]\d|2[0-3]):([0-5]\d)$/, { error: 'Formato HH:MM.' }),
+
+  discountLimitPercent: percentSchema,
+  /**
+   * Los dos topes de egreso. `"0"` es un valor legitimo y significa que TODO
+   * egreso necesita aprobacion — no "sin tope".
+   */
+  egressLimitAmount: amountSchema,
+  egressShiftLimitAmount: amountSchema,
+
+  pendingPaymentOnDeliver: z.enum(['warn', 'block']),
+  blockOnInsufficientStock: z.boolean(),
+  blockCloseWithPending: z.boolean(),
+
+  /** ISO 4217. Hoy siempre ARS, pero el campo existe para no migrar despues. */
+  currency: z
+    .string()
+    .trim()
+    .toUpperCase()
+    .regex(/^[A-Z]{3}$/, { error: 'Codigo de moneda de tres letras, por ejemplo ARS.' }),
+  /** A cuanto se redondea el TOTAL. El redondeo por linea es del backend. */
+  roundTotalTo: z.union([z.literal(0), z.literal(1), z.literal(10), z.literal(100)]),
+  fixedDeliveryAmount: amountSchema,
+
+  version: settingsVersionSchema,
+});
+
+export type UpdateSettingsInput = z.infer<typeof updateSettingsSchema>;
