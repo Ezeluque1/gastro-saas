@@ -675,6 +675,10 @@ La clave de acceso de WhatsApp de cada tenant se guarda cifrada, con la clave de
 
 **Clave temporal (usuarios sin email).** El sistema genera una clave aleatoria, sin caracteres ambiguos, y la muestra una sola vez en pantalla. Se guarda solo el hash y vence a las 24 o 72 horas. En el primer ingreso se obliga a elegir una clave propia.
 
+**Cómo se genera (fase 2.3).** Doce caracteres sorteados de un alfabeto de 32 — mayúsculas y dígitos sin `0`/`O` ni `1`/`I`/`l` —, en tres grupos de cuatro separados por guiones (`K7FM-9QX3-RTBV`). Son 60 bits. Se sortea con `randomInt` de `node:crypto`, que no tiene sesgo por módulo. Se eligen **72 horas** de las dos opciones, igual que el link de activación: un empleado que entra el lunes puede recibirla el viernes. Los guiones no cuentan como entropía y están para poder leerla en voz alta sin perder la cuenta.
+
+**El login se normaliza a minúsculas** al crear el usuario y al entrar. El índice único es `(tenant_id, login)` con comparación exacta, así que sin normalizar una cuenta creada como `Caja1` no podría entrar escribiendo `caja1`, y el local tendría dos cuentas que se leen igual. En una tablet la primera letra sale en mayúscula sola, así que el caso no es hipotético.
+
 Si alguien usara la clave temporal antes que el empleado, tendría que fijar una clave nueva y el empleado después no podría entrar: esa diferencia se nota enseguida.
 
 **El Dueño se recupera solo, por email.**
@@ -909,13 +913,13 @@ Esta sección lista los endpoints de cada módulo. Las rutas son relativas a `/l
 
 | Endpoint | Permiso | Notas |
 | --- | --- | --- |
-| `GET /users` | `users.manage` | Filtros `roleId`, `branchId`, `active` y `q`. |
+| `GET /users` | `users.manage` | Filtros `roleId`, `branchId`, `active` y `q` (texto libre sobre login y nombre, sin distinguir mayúsculas). Responde `{ data }` **sin paginar**: un local tiene decenas de usuarios, no miles, y la paginación por cursor es para las listas que crecen sin parar. Un filtro desconocido da 400. |
 | `GET /users/{id}` | `users.manage` | Con sus sucursales y roles. |
-| `POST /users` | `users.manage` | Crea el usuario con sus sucursales y roles, y le deja una clave temporal (ver Recuperación de contraseña). |
+| `POST /users` | `users.manage` | Crea el usuario con sus sucursales y roles, y le deja una clave temporal (ver Recuperación de contraseña). Responde 201 con la clave **en claro, una sola vez**: es la única vez que existe fuera de su hash. **Precisado en la fase 2.3:** exige al menos una asignación (un usuario sin rol no puede nada y es un estado que no vale la pena poder crear); el `login` se normaliza a minúsculas; el `email` es opcional y queda **sin verificar**, así que ese usuario no puede usar la recuperación por código, que exige email verificado; un `roleId` o `branchId` de otro local da 400 con `pointer: /branchRoles` y no un 500 por la clave foránea. |
 | `PATCH /users/{id}` | `users.manage` | Nombre y email, con `version`. |
-| `PUT /users/{id}/branch-roles` | `users.manage` | `[{ branchId, roleId }]`, con `branchId` nulo para todas las sucursales. Reemplaza las asignaciones y rige desde el próximo request. |
-| `DELETE /users/{id}` | `users.manage` | Desactiva al usuario y cierra sus sesiones. 422 `last_owner` si es el único Dueño. |
-| `POST /users/{id}/reset-password` | `users.reset_password` | El Encargado solo puede hacerlo sobre Recepcionista y Delivery. Genera una clave temporal y cierra las sesiones del usuario. |
+| `PUT /users/{id}/branch-roles` | `users.manage` | `[{ branchId, roleId }]`, con `branchId` nulo para todas las sucursales. Reemplaza las asignaciones y rige desde el próximo request. **Precisado en la fase 2.3:** el cuerpo es `{ branchRoles, version }` y la `version` es **obligatoria**, igual que en `PUT /roles/{id}/permissions` — esta tabla no la pedía, y es la misma clase de edición (reemplazar un conjunto), así que sin ella dos administradores se pisarían en silencio. Quitarle el rol al único Dueño responde 422 `last_owner`, porque tiene el mismo efecto que darlo de baja. |
+| `DELETE /users/{id}` | `users.manage` | Desactiva al usuario y cierra sus sesiones. 422 `last_owner` si es el único Dueño. La `version` va en la query (`?version=N`), como en `DELETE /roles/{id}`. **Precisado en la fase 2.3:** la baja apaga `active` y **no** toca `deleted_at`, que queda reservado para un borrado real; usarlo escondería al usuario de `GET /users?active=false`, que es la pantalla donde el Dueño revisa a quién dio de baja. No hay endpoint que **reactive** a un usuario: está anotado como pendiente. |
+| `POST /users/{id}/reset-password` | `users.reset_password` | El Encargado solo puede hacerlo sobre Recepcionista y Delivery. Genera una clave temporal y cierra las sesiones del usuario. **Precisado en la fase 2.3:** cuando el rol no alcanza responde **422 `cannot_reset_password`**. La jerarquía es `owner` (3) > `manager` (2) > `cashier` = `courier` (1); Recepcionista y Delivery comparten nivel porque el documento los nombra juntos, así que ninguno restablece al otro. Un rol **creado por el local** no tiene nivel, y por eso se agrega una segunda condición: a un usuario con `users.manage`, `roles.manage` o `settings.manage` **solo le restablece la clave un Dueño** — sin eso, el Dueño podría crear un rol administrativo y un Encargado tomaría esa cuenta. `prices.edit` y `data.export` quedan afuera de esa lista: dan poder sobre los datos, no sobre las cuentas. |
 | `DELETE /users/{id}/sessions` | `users.manage` | Cierra todas las sesiones del usuario sin cambiar su clave. |
 | `GET /roles` | `roles.manage` |  |
 | `GET /roles/{id}` | `roles.manage` | Con sus permisos. |

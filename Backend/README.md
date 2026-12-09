@@ -14,8 +14,9 @@ punta: se da de alta un local, el Dueño activa su cuenta, entra, consulta `/me`
 cambia su clave, la recupera por código y administra sus sesiones.
 
 En curso la **Fase 2**, cortada en cuatro: **2.1** (el chequeo de permisos y el
-catálogo) y **2.2** (roles y la escritura de auditoría) cerradas; siguen 2.3
-(usuarios) y 2.4 (sucursales, ajustes y medios de pago).
+catálogo), **2.2** (roles y la escritura de auditoría) y **2.3** (usuarios,
+claves temporales y quién restablece a quién) cerradas; sigue 2.4 (sucursales,
+ajustes y medios de pago).
 
 ## Arranque
 
@@ -26,7 +27,7 @@ y Docker.
 cp .env.example .env
 cp .env.test.example .env.test
 npm install
-npm run test:local          # levanta Postgres, migra y corre las 332 pruebas
+npm run test:local          # levanta Postgres, migra y corre las 414 pruebas
 ```
 
 `test:local` es el comando que levanta todo: arranca el contenedor, espera su
@@ -296,6 +297,38 @@ después insertar, se intenta y se interpreta el error del índice único
 estructura para no abrirle la puerta al cliente generado fuera de `shared/db`).
 Un chequeo previo deja una ventana donde dos requests pasan las dos.
 
+**Dar acceso a alguien son dos caminos, no uno.** El primer Dueño llega por un
+**link** de un solo uso y elige su clave, así que el administrador de plataforma
+nunca la conoce. Los empleados llegan por una **clave temporal** que el sistema
+genera y muestra una sola vez: doce caracteres de un alfabeto sin `0`/`O` ni
+`1`/`I`/`l`, en grupos de cuatro, con 72 horas de vida y
+`must_change_password = true`.
+
+La diferencia no es cosmética: un repartidor puede no tener email, y sin clave
+temporal no habría forma de darle acceso. Lo incómodo es que quien la genera la
+ve, y eso se acepta con una defensa de comportamiento y no de criptografía — si
+alguien la usara antes que el empleado, tendría que fijar una clave propia y el
+empleado después no podría entrar. Esa diferencia se nota enseguida y queda en
+la auditoría.
+
+**Quién restablece la clave de quién.** Restablecer una clave es, en la
+práctica, poder entrar como esa persona. La jerarquía es `owner` > `manager` >
+`cashier` = `courier`, nadie restablece a un rol igual o superior, y la única
+excepción es Dueño sobre Dueño — que es la forma de que un Dueño que perdió el
+acceso lo recupere sin llamar a la plataforma.
+
+El caso que el documento no cubría son los roles que **crea el local**: no
+tienen clave de plantilla, así que por jerarquía quedarían en el nivel más bajo
+y cualquiera con el permiso podría restablecerlos. Como el Dueño puede crear un
+rol con `users.manage`, eso sería un camino de escalada. Se cierra con una
+segunda condición: a un usuario con `users.manage`, `roles.manage` o
+`settings.manage` solo le restablece la clave un Dueño.
+
+**El último Dueño no se puede ir.** Ni por la baja ni quitándole el rol: las dos
+cosas dejan al local sin nadie que pueda administrar usuarios, roles ni
+configuración, y recuperarlo requeriría entrar a la base a mano. De ahí que el
+documento recomiende tener **dos Dueños** por local.
+
 **La suspensión del local son dos reglas, en dos lugares.**
 `tenantWriteGuard()` frena las escrituras de todos y decide por método HTTP, sin
 transacción. `permissionRoute` limita las **lecturas** al Dueño y al Encargado, y
@@ -440,10 +473,6 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   `/confirm` están en el documento y no implementados: son otro flujo de
   verificación por email completo, y sin envío real no se pueden probar de
   punta a punta. Van con el envío.
-- **Claves temporales.** `must_change_password` y `password_expires_at` ya se
-  respetan en el login y se apagan al cambiar la clave, pero nada las **genera**
-  todavía: eso nace con `POST /users` y el restablecimiento que hace el
-  Encargado, en la Fase 2.
 - **Falta la columna `version` en `branches`.** El plan de desarrollo pide
   control de ediciones simultáneas con `version`, y `users`, `roles` y
   `tenant_settings` la tienen; `branches` no. Encontrado al explorar la Fase
@@ -460,6 +489,17 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   cambios de roles dejan su rastro, pero `GET /audit-log` —la pantalla que el
   Dueño consulta, con paginación por cursor— es Fase 7. Hoy el rastro existe y
   no se puede leer por la API.
+- **No hay forma de reactivar a un usuario dado de baja.** El `PATCH` solo toca
+  nombre y email, por contrato, y el `DELETE` apaga `active`. Reactivar hoy
+  requiere tocar la base. No se inventó un endpoint porque la tabla del
+  documento no lo tiene: la decisión de si existe, y con qué permiso, es de
+  producto.
+- **Cambiar el email de un usuario no revisa su verificación.** Hoy
+  `email_verified_at` no se toca en el `PATCH`. Para un usuario creado por el
+  Dueño eso no cambia nada (nace sin verificar), pero si un día un Dueño con
+  email verificado se cambia la dirección, quedaría verificada una casilla que
+  nadie confirmó. El flujo correcto es `POST /auth/email-change/*` con
+  confirmación, que es Fase 8 y ya está anotado arriba.
 - **Límites en memoria.** Los de login y de recuperación de clave viven en el
   proceso. Alcanza porque el MVP corre **una** instancia; con varias, cada
   límite se multiplica por la cantidad de instancias y hay que moverlos a la
