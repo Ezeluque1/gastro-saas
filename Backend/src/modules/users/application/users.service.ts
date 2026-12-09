@@ -4,7 +4,7 @@ import {
   type ActivationToken,
 } from '../domain/activation-token.js';
 import { ROLE_TEMPLATES, type RoleTemplateKey } from '../domain/permissions.js';
-import type { UserRepository } from '../domain/user.repository.js';
+import type { TenantProvisioning } from '../domain/user.repository.js';
 
 /**
  * Casos de uso del modulo `users`.
@@ -30,7 +30,7 @@ export interface CreatedOwner {
 }
 
 export class UsersService {
-  constructor(private readonly repo: UserRepository) {}
+  constructor(private readonly repo: TenantProvisioning) {}
 
   /**
    * Crea los cuatro roles base del local, copiados de la plantilla.

@@ -34,6 +34,16 @@ export interface AuthModule {
   readonly service: AuthService;
   /** Lo usan las rutas protegidas de todos los modulos, desde la fase 2. */
   readonly validateSession: (tx: Tx, token: string) => Promise<SessionInfo | null>;
+  /**
+   * Cierra todas las sesiones de un usuario. Devuelve cuantas cerro.
+   *
+   * Lo necesita `users` para la baja, el restablecimiento de clave y
+   * `DELETE /users/{id}/sessions` (fase 2.3). Se expone como funcion, igual que
+   * `validateSession`, y lo cablea `src/app.ts`: si `users` importara este
+   * modulo habria un ciclo, porque `auth` ya importa a `users` para calcular los
+   * permisos de /auth/me.
+   */
+  readonly revokeAllSessionsOf: (tx: Tx, userId: string) => Promise<number>;
 }
 
 /**
@@ -82,7 +92,12 @@ export function createAuthModule(): AuthModule {
     validateSession,
   });
 
-  return { routes, service, validateSession };
+  return {
+    routes,
+    service,
+    validateSession,
+    revokeAllSessionsOf: (tx, userId) => sessions.revokeAllSessionsOf(tx, userId),
+  };
 }
 
 export const authModule = createAuthModule();

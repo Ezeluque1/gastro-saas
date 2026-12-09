@@ -115,6 +115,7 @@ export function createApp(options: AppOptions = {}): Express {
     createUsersRouter({
       validateSession: authModule.validateSession,
       cookieName: SESSION_COOKIE_NAME,
+      revokeAllSessionsOf: authModule.revokeAllSessionsOf,
     }),
   );
 
