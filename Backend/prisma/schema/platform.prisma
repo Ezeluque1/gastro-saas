@@ -157,11 +157,26 @@ model Branch {
   phone   String? @db.VarChar(40)
 
   /// Horarios de atencion por dia.
+  ///
+  /// Forma: `{ "mon": [{ "from": "11:00", "to": "15:00" }, { "from": "19:30",
+  /// "to": "00:30" }], ... }`, con las claves `mon` a `sun`. Un arreglo por dia
+  /// y no un solo rango porque la rotiseria tipica cierra a la tarde: el turno
+  /// partido es el caso normal, no la excepcion. Un dia ausente o con arreglo
+  /// vacio significa cerrado, y un `to` menor que el `from` cruza la medianoche.
+  ///
+  /// La forma la fija la fase 2.4; el documento solo decia "horarios (jsonb)".
   schedule Json @default("{}")
 
   /// Baja logica: una sucursal con historial no se borra.
   active    Boolean   @default(true)
   deletedAt DateTime? @map("deleted_at") @db.Timestamptz(3)
+
+  /// Control de ediciones simultaneas.
+  ///
+  /// Llega en la fase 2.4, con `PATCH /branches/{id}`. Las otras tres tablas
+  /// editables (`users`, `roles`, `tenant_settings`) la tienen desde la 1.1; a
+  /// esta se le habia pasado, y se detecto al explorar la 2.1.
+  version Int @default(1)
 
   createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt DateTime @updatedAt @map("updated_at") @db.Timestamptz(3)
