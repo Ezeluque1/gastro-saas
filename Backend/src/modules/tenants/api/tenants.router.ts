@@ -15,6 +15,7 @@ import {
 import type { EffectivePermissions, Permission } from '../../users/index.js';
 
 import type { BranchesController } from './branches.controller.js';
+import type { PaymentMethodsController } from './payment-methods.controller.js';
 import type { SettingsController } from './settings.controller.js';
 import {
   branchIdParamsSchema,
@@ -22,6 +23,9 @@ import {
   deleteBranchQuerySchema,
   updateBranchSchema,
   updateSettingsSchema,
+  createPaymentMethodSchema,
+  paymentMethodIdParamsSchema,
+  renamePaymentMethodSchema,
 } from './tenants.schemas.js';
 
 /**
@@ -52,6 +56,7 @@ export interface TenantsRouterDeps {
 export function tenantsRouter(
   branches: BranchesController,
   settings: SettingsController,
+  paymentMethods: PaymentMethodsController,
   deps: TenantsRouterDeps,
 ): Router {
   const router = Router();
@@ -115,6 +120,29 @@ export function tenantsRouter(
     '/branches/:id',
     validate({ params: branchIdParamsSchema, query: deleteBranchQuerySchema }),
     conPermiso('settings.manage', branches.deactivate),
+  );
+
+  local.get('/payment-methods', conSesion(paymentMethods.list));
+
+  local.post(
+    '/payment-methods',
+    validate({ body: createPaymentMethodSchema }),
+    conPermiso('settings.manage', paymentMethods.create),
+  );
+
+  local.patch(
+    '/payment-methods/:id',
+    validate({
+      params: paymentMethodIdParamsSchema,
+      body: renamePaymentMethodSchema,
+    }),
+    conPermiso('settings.manage', paymentMethods.rename),
+  );
+
+  local.delete(
+    '/payment-methods/:id',
+    validate({ params: paymentMethodIdParamsSchema }),
+    conPermiso('settings.manage', paymentMethods.deactivate),
   );
 
   router.use('/l/:slug/api/v1', tenantFromSlug(deps.resolveTenant), local);

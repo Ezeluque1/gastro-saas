@@ -216,3 +216,29 @@ export const updateSettingsSchema = z.strictObject({
 });
 
 export type UpdateSettingsInput = z.infer<typeof updateSettingsSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Medios de pago (fase 2.4)                                                  */
+/* -------------------------------------------------------------------------- */
+
+const paymentMethodNameSchema = z.string().trim().min(1).max(60);
+
+export const paymentMethodIdParamsSchema = z.strictObject({
+  slug: z.string(),
+  id: z.uuid(),
+});
+
+export const createPaymentMethodSchema = z.strictObject({
+  name: paymentMethodNameSchema,
+  /**
+   * Solo `cash` suma al efectivo esperado en caja, y por eso el tipo no se
+   * puede editar despues: cambiarlo cuando ya hubo pagos dejaria las
+   * rendiciones viejas sin explicacion.
+   */
+  type: z.enum(['cash', 'card', 'transfer', 'wallet']),
+});
+
+/** El PATCH solo cambia el nombre. Ver el comentario del tipo mas arriba. */
+export const renamePaymentMethodSchema = z.strictObject({
+  name: paymentMethodNameSchema,
+});

@@ -6,12 +6,15 @@ import { auditModule } from '../audit/index.js';
 import type { EffectivePermissions, Permission } from '../users/index.js';
 
 import { BranchesController } from './api/branches.controller.js';
+import { PaymentMethodsController } from './api/payment-methods.controller.js';
 import { SettingsController } from './api/settings.controller.js';
 import { tenantsRouter } from './api/tenants.router.js';
 import { BranchesService } from './application/branches.service.js';
+import { PaymentMethodsService } from './application/payment-methods.service.js';
 import { SettingsService } from './application/settings.service.js';
 import { TenantsService } from './application/tenants.service.js';
 import { PrismaBranchRepository } from './infrastructure/prisma-branch.repository.js';
+import { PrismaPaymentMethodRepository } from './infrastructure/prisma-payment-method.repository.js';
 import { PrismaSettingsRepository } from './infrastructure/prisma-settings.repository.js';
 import { PrismaTenantRepository } from './infrastructure/prisma-tenant.repository.js';
 import { SqlTenantResolver } from './infrastructure/sql-tenant.resolver.js';
@@ -59,7 +62,11 @@ export function createTenantsRouter(deps: {
     new SettingsService(new PrismaSettingsRepository(), auditModule.service),
   );
 
-  return tenantsRouter(branches, settings, {
+  const paymentMethods = new PaymentMethodsController(
+    new PaymentMethodsService(new PrismaPaymentMethodRepository(), auditModule.service),
+  );
+
+  return tenantsRouter(branches, settings, paymentMethods, {
     resolveTenant: (slug) => tenantsModule.service.resolveBySlug(slug),
     policy: deps.policy,
   });

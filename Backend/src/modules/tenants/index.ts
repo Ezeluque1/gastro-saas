@@ -79,3 +79,11 @@ export type {
   SettingsView,
   SettingsInput,
 } from './domain/settings.repository.js';
+
+export { PaymentMethodsService } from './application/payment-methods.service.js';
+export { PaymentMethodsController } from './api/payment-methods.controller.js';
+export type {
+  PaymentMethodRepository,
+  PaymentMethodView,
+  PaymentMethodType,
+} from './domain/payment-method.repository.js';
