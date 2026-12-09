@@ -469,10 +469,17 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   Conectar Resend necesita dominio verificado y es Fase 8. Hasta entonces, el
   Dueño no puede recuperar su clave sin que alguien le lea el log: es la
   limitación más visible de lo que hay hoy.
-- **Cambio de email del Dueño.** `POST /auth/email-change/request` y
-  `/confirm` están en el documento y no implementados: son otro flujo de
-  verificación por email completo, y sin envío real no se pueden probar de
-  punta a punta. Van con el envío.
+- **Cambio de email, y la verificación que queda vieja.** Son **un solo
+  pendiente**, decidido así al cerrar la 2.3. `POST /auth/email-change/request`
+  y `/confirm` están en el documento y no implementados: son otro flujo de
+  verificación por email completo, y sin envío real no se pueden probar de punta
+  a punta. Lo que hoy falta por eso es que **cambiar el email no revisa su
+  verificación**: `PATCH /users/{id}` no toca `email_verified_at`. Para un
+  usuario creado por el Dueño no cambia nada (nace sin verificar), pero un Dueño
+  con email verificado que se cambie la dirección dejaría verificada una casilla
+  que nadie confirmó — y con ella podría pedir el código de recuperación. El
+  arreglo correcto es el flujo con confirmación, así que **las dos mitades van
+  juntas a la Fase 8**, que es donde entra el envío real.
 - **Falta la columna `version` en `branches`.** El plan de desarrollo pide
   control de ediciones simultáneas con `version`, y `users`, `roles` y
   `tenant_settings` la tienen; `branches` no. Encontrado al explorar la Fase
@@ -489,17 +496,22 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   cambios de roles dejan su rastro, pero `GET /audit-log` —la pantalla que el
   Dueño consulta, con paginación por cursor— es Fase 7. Hoy el rastro existe y
   no se puede leer por la API.
-- **No hay forma de reactivar a un usuario dado de baja.** El `PATCH` solo toca
-  nombre y email, por contrato, y el `DELETE` apaga `active`. Reactivar hoy
-  requiere tocar la base. No se inventó un endpoint porque la tabla del
-  documento no lo tiene: la decisión de si existe, y con qué permiso, es de
-  producto.
-- **Cambiar el email de un usuario no revisa su verificación.** Hoy
-  `email_verified_at` no se toca en el `PATCH`. Para un usuario creado por el
-  Dueño eso no cambia nada (nace sin verificar), pero si un día un Dueño con
-  email verificado se cambia la dirección, quedaría verificada una casilla que
-  nadie confirmó. El flujo correcto es `POST /auth/email-change/*` con
-  confirmación, que es Fase 8 y ya está anotado arriba.
+- **No hay forma de reactivar a un usuario dado de baja** (se resuelve en la
+  **2.4**). El `PATCH` solo toca nombre y email, por contrato, y el `DELETE`
+  apaga `active`, así que hoy corregir una baja equivocada requiere tocar la
+  base. Se agrega `POST /users/{id}/reactivate` —endpoint propio y no un campo
+  en el `PATCH`, para que tenga su entrada de auditoría igual que la baja, y con
+  `version`—.
+
+  Se consideró postergarlo a la Fase 8 junto con el pendiente del email, y se
+  descartó: el objetivo de esa fase es "operar el sistema sin tocar la base a
+  mano", pero **ninguna de sus tareas lo cubre** —su panel es el del
+  administrador de plataforma, y su "gestión de locales" es estado, plan y
+  sucursales, no los usuarios de un local—. Mandarlo ahí no era postergarlo sino
+  dejarlo sin dueño. Y entre medio hay cinco fases en las que dar de baja por
+  error no tendría arreglo, incluido el onboarding del piloto (Fase 9), que
+  justamente carga usuarios en un local real.
+
 - **Límites en memoria.** Los de login y de recuperación de clave viven en el
   proceso. Alcanza porque el MVP corre **una** instancia; con varias, cada
   límite se multiplica por la cantidad de instancias y hay que moverlos a la
