@@ -22,6 +22,7 @@ import {
   deleteRoleQuerySchema,
   deleteUserQuerySchema,
   listUsersQuerySchema,
+  reactivateUserSchema,
   renameRoleSchema,
   replaceBranchRolesSchema,
   replacePermissionsSchema,
@@ -153,6 +154,14 @@ export function usersRouter(
     '/users/:id',
     validate({ params: userIdParamsSchema, query: deleteUserQuerySchema }),
     conPermiso('users.manage', accounts.deactivate),
+  );
+
+  // Deshace la baja. Mismo permiso que la baja, por simetria: quien puede dar
+  // de baja puede corregirse.
+  local.post(
+    '/users/:id/reactivate',
+    validate({ params: userIdParamsSchema, body: reactivateUserSchema }),
+    conPermiso('users.manage', accounts.reactivate),
   );
 
   // El unico endpoint del modulo con un permiso distinto: el Encargado lo trae

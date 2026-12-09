@@ -159,6 +159,18 @@ export interface UserRepository extends TenantProvisioning {
     data: { userId: string; version: number },
   ): Promise<{ version: number } | null>;
 
+  /**
+   * Deshace la baja. `null` si la version no era la actual.
+   *
+   * NO toca la clave ni las sesiones: las sesiones viejas quedaron revocadas al
+   * dar de baja, asi que el usuario vuelve a entrar con su clave de siempre. Si
+   * tambien hay que darle una clave nueva, para eso esta el restablecimiento.
+   */
+  reactivate(
+    tx: Tx,
+    data: { userId: string; version: number },
+  ): Promise<{ version: number } | null>;
+
   /** Deja una clave temporal nueva y marca que hay que cambiarla. */
   setTemporaryPassword(
     tx: Tx,

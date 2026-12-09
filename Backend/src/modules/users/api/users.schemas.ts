@@ -206,3 +206,13 @@ export const deleteUserQuerySchema = z.strictObject({
 export type CreateUserInput = z.infer<typeof createUserSchema>;
 export type UpdateUserInput = z.infer<typeof updateUserSchema>;
 export type ReplaceBranchRolesInput = z.infer<typeof replaceBranchRolesSchema>;
+
+/**
+ * El cuerpo de la reactivacion: solo la `version`.
+ *
+ * Va en el cuerpo y no en la query, al contrario del DELETE: este es un POST,
+ * que ya manda cuerpo JSON, asi que no hay motivo para sacarla de ahi.
+ */
+export const reactivateUserSchema = z.strictObject({
+  version: versionSchema,
+});

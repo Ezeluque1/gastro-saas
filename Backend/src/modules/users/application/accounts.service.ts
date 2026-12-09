@@ -270,6 +270,36 @@ export class AccountsService {
     });
   }
 
+  async reactivate(
+    tx: Tx,
+    tenantId: string,
+    actor: Actor,
+    data: { userId: string; version: number },
+  ): Promise<UserDetail> {
+    const antes = await this.require(tx, data.userId);
+
+    // Reactivar a alguien que ya esta activo no es un error del cliente ni algo
+    // que haya que informar como conflicto: el estado pedido es el estado
+    // actual. Se responde el usuario tal como esta, sin auditar nada, para que
+    // dos clics seguidos no dejen dos entradas iguales en el historial.
+    if (antes.active) return antes;
+
+    const updated = await this.repo.reactivate(tx, data);
+
+    if (updated === null) throw new VersionConflictError(antes.version);
+
+    await this.audit.record(tx, tenantId, {
+      userId: actor.userId,
+      entity: ENTITY,
+      entityId: data.userId,
+      action: 'reactivated',
+      before: { active: false },
+      after: { active: true },
+    });
+
+    return this.require(tx, data.userId);
+  }
+
   async resetPassword(
     tx: Tx,
     tenantId: string,

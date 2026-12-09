@@ -181,6 +181,21 @@ export class AccountsController {
     return { status: 204 };
   };
 
+  /** `POST /users/:id/reactivate` — deshace la baja. */
+  reactivate: Handler = async ({ req, tx, tenant, session, permissions }) => {
+    const { id } = req.params as { id: string };
+    const body = req.body as { version: number };
+
+    const user = await this.service.reactivate(
+      tx,
+      tenant.id,
+      { userId: session.userId, permissions },
+      { userId: id, version: body.version },
+    );
+
+    return { status: 200, body: toDetailView(user), beforeSend: noStore };
+  };
+
   /** `POST /users/:id/reset-password` — clave temporal nueva. */
   resetPassword: Handler = async ({ req, tx, tenant, session, permissions }) => {
     const { id } = req.params as { id: string };

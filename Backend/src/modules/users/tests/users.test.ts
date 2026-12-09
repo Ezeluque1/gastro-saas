@@ -119,6 +119,17 @@ function darDeBaja(
   ).set('Cookie', cookie);
 }
 
+function reactivar(
+  local: LocalListo,
+  cookie: string,
+  id: string,
+  version: number,
+): request.Test {
+  return escritura(request(app).post(`${local.base}/users/${id}/reactivate`))
+    .set('Cookie', cookie)
+    .send({ version });
+}
+
 function restablecer(local: LocalListo, cookie: string, id: string): request.Test {
   return escritura(request(app).post(`${local.base}/users/${id}/reset-password`)).set(
     'Cookie',
@@ -1107,5 +1118,125 @@ describe('permisos del modulo', () => {
     expect((await cerrarSesiones(local, cookie, nuevo.id)).status).toBe(403);
     expect((await darDeBaja(local, cookie, nuevo.id, nuevo.version)).status).toBe(403);
     expect(CLAVE).toBeTypeOf('string');
+  });
+});
+
+describe('reactivar', () => {
+  it('deshace la baja y el usuario vuelve a entrar con su clave de siempre', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+    const nuevo = await nuevoCajero(local, cookie);
+
+    expect((await darDeBaja(local, cookie, nuevo.id, nuevo.version)).status).toBe(204);
+
+    const v = (await ver(local, cookie, nuevo.id)).body.version as number;
+    const res = await reactivar(local, cookie, nuevo.id, v);
+
+    expect(res.status).toBe(200);
+    expect(res.body.active).toBe(true);
+    expect(res.body.version).toBe(v + 1);
+
+    // La clave no se toco: las sesiones viejas quedaron revocadas al dar de
+    // baja, asi que vuelve a entrar con la de siempre y sin que nadie le diga
+    // nada. Es lo que lo hace util para corregir un clic equivocado.
+    const login = await escritura(request(app).post(`${local.base}/auth/login`)).send({
+      login: 'caja1',
+      password: nuevo.clave,
+    });
+    expect(login.status).toBe(200);
+  });
+
+  it('no revive las sesiones que la baja habia cerrado', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+    const nuevo = await nuevoCajero(local, cookie);
+    const suya = await entrar(local, 'caja1', nuevo.clave);
+
+    await darDeBaja(local, cookie, nuevo.id, nuevo.version);
+    const v = (await ver(local, cookie, nuevo.id)).body.version as number;
+    await reactivar(local, cookie, nuevo.id, v);
+
+    // Importa: si la reactivacion devolviera `revoked_at` a null, una cookie
+    // vieja que alguien tenia guardada volveria a servir.
+    expect(await sesionesVivas(local, nuevo.id)).toBe(0);
+    expect(
+      (await request(app).get(`${local.base}/auth/me`).set('Cookie', suya)).status,
+    ).toBe(401);
+  });
+
+  it('reactivar a uno que ya esta activo no cambia nada ni audita', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+    const nuevo = await nuevoCajero(local, cookie);
+
+    const res = await reactivar(local, cookie, nuevo.id, nuevo.version);
+
+    // El estado pedido es el estado actual: no es un error ni un conflicto. Y
+    // no se audita, asi que dos clics seguidos no dejan dos entradas iguales.
+    expect(res.status).toBe(200);
+    expect(res.body.active).toBe(true);
+    expect(res.body.version, 'la version no se mueve').toBe(nuevo.version);
+    expect(
+      (await auditoria(local, nuevo.id)).filter((e) => e.action === 'reactivated'),
+    ).toHaveLength(0);
+  });
+
+  it('queda en la auditoria', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+    const nuevo = await nuevoCajero(local, cookie);
+
+    await darDeBaja(local, cookie, nuevo.id, nuevo.version);
+    const v = (await ver(local, cookie, nuevo.id)).body.version as number;
+    await reactivar(local, cookie, nuevo.id, v);
+
+    const entradas = await auditoria(local, nuevo.id);
+    expect(entradas[0]!.action).toBe('reactivated');
+    expect(entradas[0]!.before).toEqual({ active: false });
+    expect(entradas[0]!.after).toEqual({ active: true });
+  });
+
+  it('una version vieja da 409 y sigue dado de baja', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+    const nuevo = await nuevoCajero(local, cookie);
+
+    await darDeBaja(local, cookie, nuevo.id, nuevo.version);
+
+    const res = await reactivar(local, cookie, nuevo.id, nuevo.version);
+
+    expect(res.status).toBe(409);
+    expect(res.body.code).toBe('version_conflict');
+    expect((await ver(local, cookie, nuevo.id)).body.active).toBe(false);
+  });
+
+  it('sin version da 400 y un id inexistente 404', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+    const nuevo = await nuevoCajero(local, cookie);
+
+    const sinVersion = await escritura(
+      request(app).post(`${local.base}/users/${nuevo.id}/reactivate`),
+    )
+      .set('Cookie', cookie)
+      .send({});
+    expect(sinVersion.status).toBe(400);
+
+    expect((await reactivar(local, cookie, randomUUID(), 1)).status).toBe(404);
+  });
+
+  it('con el local suspendido no se reactiva', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+    const nuevo = await nuevoCajero(local, cookie);
+
+    await darDeBaja(local, cookie, nuevo.id, nuevo.version);
+    const v = (await ver(local, cookie, nuevo.id)).body.version as number;
+    await cambiarEstado(local, 'suspended');
+
+    const res = await reactivar(local, cookie, nuevo.id, v);
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('tenant_suspended');
   });
 });

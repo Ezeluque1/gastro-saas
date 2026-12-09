@@ -279,6 +279,21 @@ export class PrismaUserRepository implements UserRepository {
     return count === 0 ? null : { version: data.version + 1 };
   }
 
+  async reactivate(
+    tx: Tx,
+    data: { userId: string; version: number },
+  ): Promise<{ version: number } | null> {
+    const { count } = await tx.user.updateMany({
+      // `deletedAt: null` ademas de la version: un usuario con borrado real no
+      // se reactiva por esta via. Hoy nada lo escribe, pero la condicion evita
+      // que el dia que exista haya que acordarse de volver aca.
+      where: { id: data.userId, version: data.version, deletedAt: null },
+      data: { active: true, version: { increment: 1 } },
+    });
+
+    return count === 0 ? null : { version: data.version + 1 };
+  }
+
   async setTemporaryPassword(
     tx: Tx,
     data: { userId: string; passwordHash: string; passwordExpiresAt: Date },
