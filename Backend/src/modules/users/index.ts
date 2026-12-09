@@ -1,5 +1,10 @@
 // Interfaz publica del modulo `users`.
-export { usersModule, createUsersModule, createUsersRouter } from './users.module.js';
+export {
+  usersModule,
+  createUsersModule,
+  createUsersRouter,
+  createPermissionPolicy,
+} from './users.module.js';
 export type { UsersModule } from './users.module.js';
 
 export { UsersController } from './api/users.controller.js';

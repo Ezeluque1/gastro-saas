@@ -66,3 +66,69 @@ export const createTenantSchema = z.strictObject({
 });
 
 export type CreateTenantInput = z.infer<typeof createTenantSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Sucursales (fase 2.4)                                                      */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * Un tramo de horario.
+ *
+ * El formato se valida aca; que los tramos no se solapen lo valida
+ * `domain/schedule.ts`, porque esa regla no se expresa bien con un esquema.
+ */
+const timeRangeSchema = z.strictObject({
+  from: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, { error: 'Formato HH:MM.' }),
+  to: z.string().regex(/^([01]\d|2[0-3]):([0-5]\d)$/, { error: 'Formato HH:MM.' }),
+});
+
+/**
+ * Los horarios de la semana.
+ *
+ * Todos los dias son opcionales: el que falta esta cerrado. Las claves son las
+ * tres primeras letras en ingles, que es lo que ya guarda la base.
+ */
+const scheduleSchema = z.strictObject({
+  mon: z.array(timeRangeSchema).optional(),
+  tue: z.array(timeRangeSchema).optional(),
+  wed: z.array(timeRangeSchema).optional(),
+  thu: z.array(timeRangeSchema).optional(),
+  fri: z.array(timeRangeSchema).optional(),
+  sat: z.array(timeRangeSchema).optional(),
+  sun: z.array(timeRangeSchema).optional(),
+});
+
+const branchNameSchema = z.string().trim().min(1).max(120);
+const addressSchema = z.string().trim().max(250).nullable();
+const phoneSchema = z.string().trim().max(40).nullable();
+
+/** La `version` que el cliente cargo. Obligatoria en toda modificacion. */
+const branchVersionSchema = z.number().int().min(1);
+
+export const branchIdParamsSchema = z.strictObject({
+  slug: z.string(),
+  id: z.uuid(),
+});
+
+export const createBranchSchema = z.strictObject({
+  name: branchNameSchema,
+  address: addressSchema.optional(),
+  phone: phoneSchema.optional(),
+  /** Si no viene, la sucursal nace sin horarios cargados. */
+  schedule: scheduleSchema.optional(),
+});
+
+export const updateBranchSchema = z.strictObject({
+  name: branchNameSchema,
+  address: addressSchema,
+  phone: phoneSchema,
+  schedule: scheduleSchema,
+  version: branchVersionSchema,
+});
+
+export const deleteBranchQuerySchema = z.strictObject({
+  version: z.coerce.number().int().min(1),
+});
+
+export type CreateBranchInput = z.infer<typeof createBranchSchema>;
+export type UpdateBranchInput = z.infer<typeof updateBranchSchema>;

@@ -4,7 +4,11 @@
 // domain/ ni infrastructure/. Una regla de ESLint lo hace cumplir.
 //
 // Otro modulo usa este a traves de su SERVICE, nunca de su repository.
-export { tenantsModule, createTenantsModule } from './tenants.module.js';
+export {
+  tenantsModule,
+  createTenantsModule,
+  createTenantsRouter,
+} from './tenants.module.js';
 export type { TenantsModule } from './tenants.module.js';
 
 export { TenantsService } from './application/tenants.service.js';
@@ -30,3 +34,29 @@ export type {
 // Los puertos se exportan para que otro modulo pueda inyectar un doble al
 // construir este service en una prueba.
 export type { TenantRepository, TenantResolverPort } from './domain/tenant.repository.js';
+
+export { BranchesService } from './application/branches.service.js';
+export type { BranchScope, BranchInput } from './application/branches.service.js';
+
+export { BranchesController } from './api/branches.controller.js';
+
+export {
+  WEEKDAYS,
+  MAX_RANGES_PER_DAY,
+  parseTime,
+  checkSchedule,
+  describeScheduleProblem,
+} from './domain/schedule.js';
+export type { Schedule, Weekday, TimeRange, ScheduleProblem } from './domain/schedule.js';
+
+export {
+  planLimitReachedError,
+  lastBranchError,
+  canDeactivateBranch,
+} from './domain/branch.js';
+
+export type {
+  BranchRepository,
+  BranchView,
+  TenantPlanInfo,
+} from './domain/branch.repository.js';

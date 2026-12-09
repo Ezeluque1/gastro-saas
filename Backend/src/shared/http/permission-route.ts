@@ -124,6 +124,41 @@ export interface PermissionContext<P> extends SessionContext {
 export type PermissionHandler<P> = (ctx: PermissionContext<P>) => Promise<RouteResult>;
 
 /**
+ * Envuelve un handler que solo exige **sesion**, sin un permiso del catalogo.
+ *
+ * Es lo que el documento llama "Sesion" en la columna de permisos: cualquier
+ * usuario autenticado del local. Lo usan las lecturas que todo el mundo
+ * necesita —el local, sus sucursales, sus ajustes—, porque sin ellas el
+ * frontend no puede ni dibujar la pantalla.
+ *
+ * **Por que no alcanzaba `sessionRoute`.** Ese es mas abajo: no carga los
+ * permisos ni aplica la regla del local suspendido. Las dos cosas hacen falta
+ * igual — los permisos porque el handler los usa para recortar lo que devuelve
+ * (un Encargado ve sus sucursales, no todas), y la suspension porque un
+ * Recepcionista no tiene nada que hacer en un local suspendido ni para leer.
+ *
+ * La alternativa era exigir un permiso que todos los roles tengan, y eso seria
+ * mentir: el dia que alguien edite un rol y le quite ese permiso, perderia
+ * pantallas que no tienen nada que ver.
+ */
+export function authenticatedRoute<P>(
+  policy: Omit<PermissionPolicy<P>, 'can'>,
+  handler: PermissionHandler<P>,
+): RequestHandler {
+  return sessionRoute(policy.validateSession, policy.cookieName, async (ctx) => {
+    const permissions = await policy.loadPermissions(ctx.tx, ctx.session.userId);
+
+    if (ctx.tenant.status === 'suspended' && !policy.canUseSuspendedTenant(permissions)) {
+      throw new TenantSuspendedError(
+        'El local esta suspendido: solo el Dueno y el Encargado pueden entrar.',
+      );
+    }
+
+    return handler({ ...ctx, permissions, branchId: null });
+  });
+}
+
+/**
  * Envuelve un handler que exige un permiso.
  *
  * Se construye sobre `sessionRoute` para no repetir la validacion de la sesion

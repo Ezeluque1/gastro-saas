@@ -1,4 +1,15 @@
+import type { Router } from 'express';
+
+import type { PermissionPolicy } from '../../shared/http/index.js';
+import { auditModule } from '../audit/index.js';
+
+import type { EffectivePermissions, Permission } from '../users/index.js';
+
+import { BranchesController } from './api/branches.controller.js';
+import { tenantsRouter } from './api/tenants.router.js';
+import { BranchesService } from './application/branches.service.js';
 import { TenantsService } from './application/tenants.service.js';
+import { PrismaBranchRepository } from './infrastructure/prisma-branch.repository.js';
 import { PrismaTenantRepository } from './infrastructure/prisma-tenant.repository.js';
 import { SqlTenantResolver } from './infrastructure/sql-tenant.resolver.js';
 
@@ -25,3 +36,24 @@ export function createTenantsModule(): TenantsModule {
 
 /** Instancia que usa la aplicacion. Las pruebas pueden armar la suya con dobles. */
 export const tenantsModule = createTenantsModule();
+
+/**
+ * Arma las rutas del modulo.
+ *
+ * La politica de permisos llega desde afuera, por la misma razon que en `users`:
+ * la arma `users` y este modulo no lo puede importar, porque `users` ya lo
+ * importa a el para resolver el slug. `src/app.ts`, que conoce a los tres, es el
+ * que la reparte.
+ */
+export function createTenantsRouter(deps: {
+  policy: PermissionPolicy<EffectivePermissions, Permission>;
+}): Router {
+  const branches = new BranchesController(
+    new BranchesService(new PrismaBranchRepository(), auditModule.service),
+  );
+
+  return tenantsRouter(branches, {
+    resolveTenant: (slug) => tenantsModule.service.resolveBySlug(slug),
+    policy: deps.policy,
+  });
+}
