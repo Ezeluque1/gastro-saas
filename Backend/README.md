@@ -523,22 +523,6 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   cambios de roles dejan su rastro, pero `GET /audit-log` —la pantalla que el
   Dueño consulta, con paginación por cursor— es Fase 7. Hoy el rastro existe y
   no se puede leer por la API.
-- **No hay forma de reactivar a un usuario dado de baja** (se resuelve en la
-  **2.4**). El `PATCH` solo toca nombre y email, por contrato, y el `DELETE`
-  apaga `active`, así que hoy corregir una baja equivocada requiere tocar la
-  base. Se agrega `POST /users/{id}/reactivate` —endpoint propio y no un campo
-  en el `PATCH`, para que tenga su entrada de auditoría igual que la baja, y con
-  `version`—.
-
-  Se consideró postergarlo a la Fase 8 junto con el pendiente del email, y se
-  descartó: el objetivo de esa fase es "operar el sistema sin tocar la base a
-  mano", pero **ninguna de sus tareas lo cubre** —su panel es el del
-  administrador de plataforma, y su "gestión de locales" es estado, plan y
-  sucursales, no los usuarios de un local—. Mandarlo ahí no era postergarlo sino
-  dejarlo sin dueño. Y entre medio hay cinco fases en las que dar de baja por
-  error no tendría arreglo, incluido el onboarding del piloto (Fase 9), que
-  justamente carga usuarios en un local real.
-
 - **Los nombres no son únicos en `branches` ni en `payment_methods`.** `roles` y
   `users` sí tienen índice único; estas dos no, así que un local puede tener dos
   sucursales "Centro" o dos medios "Efectivo". Elegir en una lista con dos
@@ -597,6 +581,15 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   confirmarlo con su soporte antes de cobrarle a un local.
 
 ### Resueltos
+
+- **Reactivar a un usuario dado de baja.** `POST /users/{id}/reactivate`, en la
+  fase 2.4. Se consideró postergarlo a la Fase 8 junto con el pendiente del
+  email y se descartó: el objetivo de esa fase es "operar el sistema sin tocar
+  la base a mano", pero ninguna de sus **tareas** lo cubría —su panel es el del
+  administrador de plataforma, y su "gestión de locales" es estado, plan y
+  sucursales, no los usuarios de un local—. Mandarlo ahí no era postergarlo sino
+  dejarlo sin dueño, y entre medio hay cinco fases donde una baja equivocada no
+  tendría arreglo, incluido el onboarding del piloto.
 
 - El aviso de `npm audit` por un ReDoS en `effect`: `@prisma/config` lo fija en
   `3.20.0` y la vulnerabilidad afecta a `<=3.22.0`, así que hay un `overrides`
