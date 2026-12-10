@@ -13,6 +13,7 @@ import {
   crearUsuario,
   darPermisoAlRol,
   entrar,
+  entrarYCambiarClave,
   escritura,
   type LocalListo,
   nuevoLocal,
@@ -996,7 +997,11 @@ describe('restablecer la clave', () => {
 
     // El Recepcionista no trae `users.reset_password`. El 403 lo decide el
     // envoltorio de permisos, antes de que el service mire la jerarquia.
-    const suya = await entrar(local, 'caja1', cajero.clave);
+    //
+    // Hay que cambiarle la clave temporal primero: si no, el 403 que sale es
+    // `password_change_required`, que se chequea ANTES del permiso. Ese caso
+    // tiene su propia prueba mas abajo.
+    const suya = await entrarYCambiarClave(local, 'caja1', cajero.clave);
 
     const res = await restablecer(local, suya, cajero.id);
 
@@ -1057,7 +1062,7 @@ describe('permisos del modulo', () => {
     const local = await nuevoLocal();
     const cookie = await activarYEntrar(local);
     const nuevo = await nuevoCajero(local, cookie);
-    const suya = await entrar(local, 'caja1', nuevo.clave);
+    const suya = await entrarYCambiarClave(local, 'caja1', nuevo.clave);
 
     const lista = await request(app).get(`${local.base}/users`).set('Cookie', suya);
     expect(lista.status).toBe(403);
@@ -1238,5 +1243,107 @@ describe('reactivar', () => {
 
     expect(res.status).toBe(403);
     expect(res.body.code).toBe('tenant_suspended');
+  });
+});
+
+describe('la clave temporal sin cambiar frena los endpoints de negocio', () => {
+  it('403 password_change_required en una ruta con permiso', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+    const nuevo = await nuevoCajero(local, cookie);
+
+    // Entra con la clave temporal y NO la cambia.
+    const suya = await entrar(local, 'caja1', nuevo.clave);
+
+    const res = await request(app).get(`${local.base}/users`).set('Cookie', suya);
+
+    // Y no `permission_denied`: a quien tiene que cambiar la clave no le importa
+    // que permiso le falta, le importa que tiene que cambiar la clave.
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('password_change_required');
+  });
+
+  it('403 tambien en una ruta de sola sesion', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+    const nuevo = await nuevoCajero(local, cookie);
+    const suya = await entrar(local, 'caja1', nuevo.clave);
+
+    // `GET /branches` no exige permiso, solo sesion. El guard igual lo frena: lo
+    // que esta en duda no es que puede hacer, es si la clave es suya.
+    const res = await request(app).get(`${local.base}/branches`).set('Cookie', suya);
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('password_change_required');
+  });
+
+  it('las rutas de auth SI funcionan: son la salida', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+    const nuevo = await nuevoCajero(local, cookie);
+    const suya = await entrar(local, 'caja1', nuevo.clave);
+
+    // Si estas tres no funcionaran, el usuario no podria ni cumplir con lo que
+    // el sistema le pide. Es la misma exencion que tiene `auth` con el local
+    // suspendido.
+    const me = await request(app).get(`${local.base}/auth/me`).set('Cookie', suya);
+    expect(me.status, '/auth/me').toBe(200);
+    expect(me.body.user.mustChangePassword).toBe(true);
+
+    const sesiones = await request(app)
+      .get(`${local.base}/auth/sessions`)
+      .set('Cookie', suya);
+    expect(sesiones.status, '/auth/sessions').toBe(200);
+
+    const cambio = await escritura(
+      request(app).post(`${local.base}/auth/change-password`),
+    )
+      .set('Cookie', suya)
+      .send({ currentPassword: nuevo.clave, newPassword: CLAVE });
+    expect(cambio.status, '/auth/change-password').toBe(200);
+  });
+
+  it('despues de cambiarla, la MISMA cookie ya entra', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+    const nuevo = await nuevoCajero(local, cookie);
+
+    const suya = await entrarYCambiarClave(local, 'caja1', nuevo.clave);
+
+    // El cambio conserva la sesion actual y revoca las otras, asi que no hay que
+    // volver a entrar. Y ahora el 403 que sale es el del permiso, que es el que
+    // corresponde.
+    const res = await request(app).get(`${local.base}/users`).set('Cookie', suya);
+
+    expect(res.status).toBe(403);
+    expect(res.body.code).toBe('permission_denied');
+  });
+
+  it('un restablecimiento vuelve a levantar la bandera', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+    const nuevo = await nuevoCajero(local, cookie);
+    await entrarYCambiarClave(local, 'caja1', nuevo.clave);
+
+    // El Dueno le restablece la clave: queda otra vez con una temporal.
+    const res = await restablecer(local, cookie, nuevo.id);
+    expect(res.status).toBe(200);
+
+    const suya = await entrar(local, 'caja1', res.body.temporaryPassword as string);
+
+    // Y el guard vuelve a frenarlo. Si la bandera no se volviera a levantar,
+    // quien restablecio la clave podria usar la API como esa persona sin dejar
+    // rastro, que es justo lo que el guard evita.
+    const lista = await request(app).get(`${local.base}/branches`).set('Cookie', suya);
+    expect(lista.status).toBe(403);
+    expect(lista.body.code).toBe('password_change_required');
+  });
+
+  it('el Dueno con su clave definitiva no se ve afectado', async () => {
+    const local = await nuevoLocal();
+    const cookie = await activarYEntrar(local);
+
+    // El Dueno elige su clave al activar, asi que nunca tiene la bandera puesta.
+    expect((await listar(local, cookie)).length).toBeGreaterThan(0);
   });
 });

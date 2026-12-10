@@ -48,6 +48,13 @@ export interface TenantInfo {
 export interface SessionInfo {
   readonly id: string;
   readonly userId: string;
+  /**
+   * Si el usuario entro con una clave temporal y todavia no la cambio.
+   *
+   * Viaja en la sesion y no se consulta aparte porque la validacion ya trae la
+   * fila del usuario: pedirlo de nuevo seria una consulta mas por request.
+   */
+  readonly mustChangePassword: boolean;
 }
 
 /**

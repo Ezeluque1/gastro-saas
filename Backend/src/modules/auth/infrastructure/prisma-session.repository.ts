@@ -120,8 +120,9 @@ export class PrismaSessionRepository implements SessionRepository {
     userId: string | null;
     expiresAt: Date;
     revokedAt: Date | null;
+    mustChangePassword: boolean;
   } | null> {
-    return tx.userSession.findUnique({
+    const row = await tx.userSession.findUnique({
       where: { tokenHash },
       select: {
         id: true,
@@ -129,8 +130,22 @@ export class PrismaSessionRepository implements SessionRepository {
         userId: true,
         expiresAt: true,
         revokedAt: true,
+        // Se trae con la sesion y no en una consulta aparte: es el mismo join
+        // que la base iba a hacer igual, y asi el guard de clave temporal no
+        // agrega una consulta por request.
+        user: { select: { mustChangePassword: true } },
       },
     });
+
+    if (row === null) return null;
+
+    const { user, ...sesion } = row;
+
+    return {
+      ...sesion,
+      // `false` si la sesion no tiene usuario: la de soporte (fase 8).
+      mustChangePassword: user?.mustChangePassword ?? false,
+    };
   }
 
   async revokeSession(tx: Tx, sessionId: string): Promise<void> {

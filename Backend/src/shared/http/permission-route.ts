@@ -1,7 +1,11 @@
 import type { Request, RequestHandler } from 'express';
 
 import type { Tx } from '../db/index.js';
-import { PermissionDeniedError, TenantSuspendedError } from '../errors/index.js';
+import {
+  PasswordChangeRequiredError,
+  PermissionDeniedError,
+  TenantSuspendedError,
+} from '../errors/index.js';
 
 import type { RouteResult, SessionContext, SessionInfo } from './route-context.js';
 import { sessionRoute } from './route-context.js';
@@ -124,6 +128,26 @@ export interface PermissionContext<P> extends SessionContext {
 export type PermissionHandler<P> = (ctx: PermissionContext<P>) => Promise<RouteResult>;
 
 /**
+ * Frena a quien todavia no cambio su clave temporal.
+ *
+ * **Donde esta y donde NO.** Vive en los dos envoltorios de permisos, asi que
+ * alcanza a todos los endpoints de negocio. Las rutas de `auth` usan
+ * `sessionRoute` directo y quedan exentas POR CONSTRUCCION: entrar, salir, ver
+ * la propia cuenta, cambiar la clave y administrar las propias sesiones tienen
+ * que funcionar — si no, el usuario no podria ni cumplir con lo que se le pide.
+ * Es el mismo criterio que la exencion de `auth` en el local suspendido.
+ *
+ * **Por que hace falta.** La clave temporal la genera y la VE quien da el alta.
+ * La defensa que el documento describe es de comportamiento —si alguien la
+ * usara antes que el empleado, tendria que fijar una clave propia y el empleado
+ * no podria entrar— pero solo funciona si el intruso la CAMBIA. Sin este guard
+ * podia usar la API indefinidamente sin dejar ese rastro.
+ */
+function requirePasswordChanged(session: SessionInfo): void {
+  if (session.mustChangePassword) throw new PasswordChangeRequiredError();
+}
+
+/**
  * Envuelve un handler que solo exige **sesion**, sin un permiso del catalogo.
  *
  * Es lo que el documento llama "Sesion" en la columna de permisos: cualquier
@@ -146,6 +170,8 @@ export function authenticatedRoute<P>(
   handler: PermissionHandler<P>,
 ): RequestHandler {
   return sessionRoute(policy.validateSession, policy.cookieName, async (ctx) => {
+    requirePasswordChanged(ctx.session);
+
     const permissions = await policy.loadPermissions(ctx.tx, ctx.session.userId);
 
     if (ctx.tenant.status === 'suspended' && !policy.canUseSuspendedTenant(permissions)) {
@@ -180,6 +206,10 @@ export function permissionRoute<P, K extends string>(
   handler: PermissionHandler<P>,
 ): RequestHandler {
   return sessionRoute(policy.validateSession, policy.cookieName, async (ctx) => {
+    // Antes del permiso: a quien tiene que cambiar la clave no le importa que
+    // permiso le falta, le importa que tiene que cambiar la clave.
+    requirePasswordChanged(ctx.session);
+
     const permissions = await policy.loadPermissions(ctx.tx, ctx.session.userId);
     const branchId = scope(ctx.req);
 

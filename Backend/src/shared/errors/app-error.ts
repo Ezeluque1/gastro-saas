@@ -127,6 +127,36 @@ export class PermissionDeniedError extends AppError {
   }
 }
 
+/**
+ * La clave es temporal y todavia no se cambio.
+ *
+ * El documento define `must_change_password` como la senal que el login le da al
+ * frontend para mandar a cambiar la clave. Esto es la otra mitad: que el
+ * servidor tambien lo exija.
+ *
+ * **Por que hace falta.** La clave temporal la genera y la VE quien da el alta.
+ * La defensa que el documento describe es de comportamiento —si alguien la usara
+ * antes que el empleado, tendria que fijar una clave propia y el empleado no
+ * podria entrar, y eso se nota— pero solo funciona si el intruso la CAMBIA. Sin
+ * este guard, podia usar la API indefinidamente con la clave temporal sin dejar
+ * ese rastro.
+ *
+ * Decidido al cerrar la Fase 2, antes de la 3: con doce endpoints la decision de
+ * que queda permitido es acotada; con los ochenta de la Fase 7 habria que
+ * auditarlos todos.
+ */
+export class PasswordChangeRequiredError extends AppError {
+  constructor() {
+    super({
+      status: 403,
+      code: 'password_change_required',
+      title: 'Hay que cambiar la clave',
+      detail:
+        'La clave es temporal. Cambiala en /auth/change-password para poder seguir.',
+    });
+  }
+}
+
 /** Local suspendido: Dueno y Encargado pueden leer, pero no escribir. */
 export class TenantSuspendedError extends AppError {
   constructor(detail = 'El local esta suspendido: no se pueden registrar cambios.') {

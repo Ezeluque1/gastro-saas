@@ -693,6 +693,10 @@ La clave de acceso de WhatsApp de cada tenant se guarda cifrada, con la clave de
 
 Si alguien usara la clave temporal antes que el empleado, tendría que fijar una clave nueva y el empleado después no podría entrar: esa diferencia se nota enseguida.
 
+**El servidor además lo exige (agregado al cerrar la Fase 2).** Esa defensa es de comportamiento y sólo funciona si el intruso **cambia** la clave; sin más, podía usar la API indefinidamente con la clave temporal sin dejar ese rastro. Ahora todo endpoint de negocio responde 403 `password_change_required` mientras `must_change_password` siga en true, y las rutas de autenticación quedan exentas. El guard vive en los dos envoltorios de permisos (`shared/http/permission-route.ts`), así que alcanza a cualquier endpoint que se agregue después sin que haya que acordarse de nada.
+
+Un restablecimiento vuelve a levantar la bandera, que es lo que cierra el caso: quien restablece la clave la ve, y con la bandera puesta no puede usar la cuenta.
+
 **El Dueño se recupera solo, por email.**
 
 - Pide el local y el email, y la respuesta es siempre la misma, exista o no la cuenta.
@@ -804,6 +808,7 @@ Todos los errores responden `application/problem+json` ([RFC 9457](https://www.r
 
 **Sobre `tenant_mismatch` (precisado al implementar la fase 1.3).** Las rutas de un local resuelven primero el slug y buscan la sesión con el contexto de tenant ya fijado, así que un token válido de **otro** local simplemente no aparece: RLS lo esconde. Esas requests responden `401 unauthenticated`, igual que con un token inventado. Es deliberado y más seguro — distinguirlo requeriría una función `SECURITY DEFINER` que lea `user_sessions` sin contexto, agrandando la superficie que saltea el aislamiento, y le confirmaría a un atacante que su token sirve en otro local. La cookie, que lleva `Path=/l/{slug}`, ya evita que el navegador mande la sesión de un local a otro. El código `tenant_mismatch` sigue en el contrato para las sesiones de soporte de la fase 8.
 | `tenant_suspended` | 403 | Local suspendido: Dueño y Encargado pueden leer pero no escribir. |
+| `password_change_required` | 403 | La clave es temporal y todavía no se cambió. **Agregado al cerrar la Fase 2.** Las rutas de autenticación quedan exentas: entrar, salir, ver la propia cuenta, cambiar la clave y administrar las propias sesiones tienen que funcionar, porque si no el usuario no podría ni cumplir con lo que se le pide. Es la misma exención que tiene `auth` con el local suspendido. |
 | `csrf_rejected` | 403 | Escritura que no pasa la verificación de origen (ver Protección CSRF). |
 | support\_mode\_forbidden | 403 | Ruta fuera de la lista de lectura permitida en modo soporte, incluidas las exportaciones. |
 | support\_session\_active | 409 | El administrador ya tiene una sesión de soporte abierta. |

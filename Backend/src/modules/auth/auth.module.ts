@@ -63,7 +63,11 @@ function makeValidateSession(sessions: SessionRepository) {
     // Deja rastro de uso para la pantalla de sesiones activas (fase 1.4).
     await sessions.touchSession(tx, session.id);
 
-    return { id: session.id, userId: session.userId };
+    return {
+      id: session.id,
+      userId: session.userId,
+      mustChangePassword: session.mustChangePassword,
+    };
   };
 }
 

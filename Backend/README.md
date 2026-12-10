@@ -30,7 +30,7 @@ y Docker.
 cp .env.example .env
 cp .env.test.example .env.test
 npm install
-npm run test:local          # levanta Postgres, migra y corre las 519 pruebas
+npm run test:local          # levanta Postgres, migra y corre las 525 pruebas
 ```
 
 `test:local` es el comando que levanta todo: arranca el contenedor, espera su
@@ -373,6 +373,17 @@ cosas dejan al local sin nadie que pueda administrar usuarios, roles ni
 configuración, y recuperarlo requeriría entrar a la base a mano. De ahí que el
 documento recomiende tener **dos Dueños** por local.
 
+**La clave temporal sin cambiar frena los endpoints de negocio.** 403
+`password_change_required`, y las rutas de `auth` quedan exentas por
+construcción: usan `sessionRoute` directo y el guard vive en los dos envoltorios
+de permisos. Entrar, salir, ver la propia cuenta, cambiar la clave y administrar
+las propias sesiones tienen que funcionar — si no, el usuario no podría ni
+cumplir con lo que el sistema le pide.
+
+El guard corre **antes** del chequeo de permiso: a quien tiene que cambiar la
+clave no le importa qué permiso le falta, le importa que tiene que cambiar la
+clave.
+
 **La suspensión del local son dos reglas, en dos lugares.**
 `tenantWriteGuard()` frena las escrituras de todos y decide por método HTTP, sin
 transacción. `permissionRoute` limita las **lecturas** al Dueño y al Encargado, y
@@ -524,13 +535,6 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   que nadie confirmó — y con ella podría pedir el código de recuperación. El
   arreglo correcto es el flujo con confirmación, así que **las dos mitades van
   juntas a la Fase 8**, que es donde entra el envío real.
-- **`must_change_password` no se hace cumplir del lado del servidor.** El
-  documento solo dice que el login "responde `mustChangePassword: true`": es una
-  señal para el frontend, y no define ningún bloqueo. O sea que un usuario con
-  clave temporal puede hoy usar la API sin cambiarla, si saltea la pantalla.
-  Queda anotado y **no** inventado en la 2.1: decidir si el servidor debe
-  rechazar el resto de las rutas es una regla de producto, no un detalle de
-  implementación.
 - **Lectura del historial de auditoría.** El escritor ya está (Fase 2.2) y los
   cambios de roles dejan su rastro, pero `GET /audit-log` —la pantalla que el
   Dueño consulta, con paginación por cursor— es Fase 7. Hoy el rastro existe y
@@ -586,6 +590,21 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   confirmarlo con su soporte antes de cobrarle a un local.
 
 ### Resueltos
+
+- **`must_change_password` ahora se hace cumplir del lado del servidor.** Todo
+  endpoint de negocio responde 403 `password_change_required` mientras la bandera
+  siga en true; las rutas de autenticación quedan exentas **por construcción**,
+  porque usan `sessionRoute` directo y el guard vive en los dos envoltorios de
+  permisos.
+
+  Se resolvió antes de la Fase 3 por el costo de postergarlo: con doce endpoints
+  la decisión de qué queda permitido es acotada, y con los ochenta de la Fase 7
+  habría que auditarlos todos. El agujero era real — la clave temporal la ve
+  quien da el alta, y la defensa que describe el documento (el empleado nota que
+  alguien la usó) sólo funciona si el intruso la **cambia**.
+
+  La bandera viaja en `SessionInfo`, que la validación de sesión ya trae con la
+  fila del usuario: no agrega una consulta por request.
 
 - **`prisma migrate dev`**, que no funcionaba y obligaba a escribir cada
   migración a mano. Se resolvió antes de la Fase 3, que es la tanda de

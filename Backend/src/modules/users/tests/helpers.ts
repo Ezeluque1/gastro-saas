@@ -267,6 +267,32 @@ export async function entrar(
   return cookie!;
 }
 
+/**
+ * Entra con una clave temporal y la cambia, dejando la sesion lista para usar.
+ *
+ * Hace falta porque los endpoints de negocio rechazan a quien todavia no cambio
+ * su clave temporal (403 `password_change_required`). Cambiarla es justo lo que
+ * el sistema le pide al usuario, asi que esto es el camino real y no un atajo.
+ *
+ * La cookie sigue sirviendo: el cambio de clave revoca las OTRAS sesiones y
+ * conserva la actual.
+ */
+export async function entrarYCambiarClave(
+  local: LocalListo,
+  login: string,
+  claveTemporal: string,
+): Promise<string> {
+  const cookie = await entrar(local, login, claveTemporal);
+
+  const res = await escritura(request(app).post(`${local.base}/auth/change-password`))
+    .set('Cookie', cookie)
+    .send({ currentPassword: claveTemporal, newPassword: CLAVE });
+
+  expect(res.status, 'cambio de la clave temporal').toBe(200);
+
+  return cookie;
+}
+
 /** Activa al Dueno y devuelve la cookie de su sesion. */
 export async function activarYEntrar(local: LocalListo): Promise<string> {
   await activar(local);
