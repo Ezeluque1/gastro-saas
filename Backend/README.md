@@ -37,6 +37,18 @@ npm run test:local          # levanta Postgres, migra y corre las 519 pruebas
 healthcheck, aplica las migraciones en la base de pruebas y corre Vitest. Sirve
 para verificar de cero que el entorno quedo bien.
 
+> **Si tu contenedor es anterior a la base sombra** (se agregó al cerrar la Fase
+> 2), el init de Docker no se vuelve a ejecutar sobre un volumen existente. O
+> recreás el contenedor con `npm run db:down && npm run db:up`, o creás la base a
+> mano:
+>
+> ```bash
+> docker exec gastro-db psql -U postgres -c "CREATE DATABASE gastro_shadow OWNER gastro_migrator;"
+> ```
+>
+> Sin ella, `npm run db:migrate` falla con `P1003`. `db:deploy` y las pruebas no
+> la necesitan.
+
 Para levantar el servidor:
 
 ```bash
@@ -546,13 +558,6 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   5). El endpoint ya existe y el lugar donde entra el chequeo está marcado en
   `canDeactivateBranch`; cuando esas fases lleguen, se suma ahí y el endpoint no
   cambia.
-- **`prisma migrate dev` no funciona en este entorno.** Necesita una base sombra,
-  y en Postgres 15+ el rol migrador no tiene CREATE sobre el `public` de una base
-  nueva, así que falla con "permission denied for schema public". Las migraciones
-  se escriben a mano y se aplican con `db:deploy`, que es lo que el proyecto ya
-  hacía para su SQL propio. Para una migración grande conviene resolverlo —
-  probablemente con un `shadowDatabaseUrl` apuntando a una base que el rol
-  migrador sí posea.
 - **Límites en memoria.** Los de login y de recuperación de clave viven en el
   proceso. Alcanza porque el MVP corre **una** instancia; con varias, cada
   límite se multiplica por la cantidad de instancias y hay que moverlos a la
@@ -581,6 +586,29 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   confirmarlo con su soporte antes de cobrarle a un local.
 
 ### Resueltos
+
+- **`prisma migrate dev`**, que no funcionaba y obligaba a escribir cada
+  migración a mano. Se resolvió antes de la Fase 3, que es la tanda de
+  migraciones más grande del proyecto. Hicieron falta tres cosas, y las dos
+  últimas no eran obvias:
+
+  1. Una base sombra declarada (`DATABASE_SHADOW_URL` + `shadowDatabaseUrl` en
+     `prisma.config.ts`) y creada por el init de Docker. Prisma **no** la crea si
+     se la declara explícita: falla con `P1003`.
+  2. El `GRANT USAGE, CREATE ON SCHEMA public TO gastro_definer` **dentro** de la
+     migración de la fase 1.2. Estaba sólo en el SQL de inicialización, base por
+     base, y Prisma le hace `DROP SCHEMA public CASCADE` a la sombra antes de
+     reaplicar — lo que borra cualquier permiso previo. De paso arregla un riesgo
+     real de despliegue: esa migración no podía aplicarse sola sobre una base
+     limpia, que es justo lo que va a pasar en producción (Fase 8).
+  3. Declarar `user_branch_roles_unique` en el esquema Prisma. Sin eso, `migrate
+dev` veía un índice que no conoce y generaba `DROP INDEX` en **cada** diff:
+     la próxima migración habría borrado en silencio la protección contra
+     asignaciones globales duplicadas.
+
+  Cambiar una migración ya aplicada altera su checksum, así que se actualizó a
+  mano en `gastro` y `gastro_test` para no perder los locales de prueba. Un
+  entorno nuevo no necesita nada.
 
 - **Reactivar a un usuario dado de baja.** `POST /users/{id}/reactivate`, en la
   fase 2.4. Se consideró postergarlo a la Fase 8 junto con el pendiente del

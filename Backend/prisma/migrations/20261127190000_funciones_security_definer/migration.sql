@@ -22,6 +22,27 @@
 GRANT SELECT ON "tenants" TO gastro_definer;
 GRANT INSERT ON "platform_audit_log" TO gastro_definer;
 
+-- Y CREATE sobre el esquema, que es un requisito del `ALTER FUNCTION ... OWNER
+-- TO` de mas abajo: Postgres exige que el dueno nuevo pueda crear objetos en el
+-- esquema donde vive la funcion.
+--
+-- Esta aca y no en el SQL de inicializacion de Docker (que tambien lo concede,
+-- base por base) porque una migracion tiene que poder aplicarse sola sobre una
+-- base limpia. Dependia de un permiso de afuera, y eso rompia dos cosas:
+--
+--  1. `prisma migrate dev`, que reaplica todas las migraciones en una base
+--     sombra y antes le hace `DROP SCHEMA public CASCADE` — lo que borra
+--     cualquier permiso concedido de antemano. Era el motivo por el que las
+--     migraciones de las fases 1 y 2 se escribieron a mano.
+--  2. El despliegue a produccion (Fase 8), donde `migrate deploy` corre sobre
+--     una base que no paso por el init de Docker. Habria funcionado solo si
+--     alguien se acordaba de conceder el permiso antes.
+--
+-- Agregado al cerrar la Fase 2. Cambiar una migracion ya aplicada altera su
+-- checksum, asi que se actualizo a mano en las dos bases locales; un entorno
+-- nuevo no necesita nada.
+GRANT USAGE, CREATE ON SCHEMA public TO gastro_definer;
+
 -- -----------------------------------------------------------------------------
 -- log_platform_action
 -- -----------------------------------------------------------------------------

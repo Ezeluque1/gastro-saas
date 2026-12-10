@@ -62,6 +62,23 @@ CREATE DATABASE gastro OWNER gastro_migrator;
 -- Base de datos de pruebas, misma forma.
 CREATE DATABASE gastro_test OWNER gastro_migrator;
 
+-- Base SOMBRA de `prisma migrate dev`: ahi Prisma recrea el esquema desde cero
+-- para calcular el diff contra el actual.
+--
+-- Se crea aca y no se deja que Prisma la cree, por dos razones que se
+-- descubrieron probandolo:
+--
+--  1. Al declararla explicita en prisma.config.ts, Prisma espera que YA exista
+--     y falla con P1003 si no esta.
+--  2. La que crea Prisma por su cuenta queda con un `public` donde el rol
+--     migrador no puede escribir: desde Postgres 15 ese esquema ya no concede
+--     CREATE a PUBLIC, y `migrate dev` falla con "permission denied for schema
+--     public". Ese era el motivo por el que las migraciones de las fases 1 y 2
+--     se escribieron a mano.
+--
+-- Prisma la limpia entre corridas; nunca guarda datos.
+CREATE DATABASE gastro_shadow OWNER gastro_migrator;
+
 -- Nadie puede crear objetos en el esquema public salvo su dueno.
 \connect gastro
 REVOKE CREATE ON SCHEMA public FROM PUBLIC;
@@ -89,4 +106,28 @@ GRANT USAGE ON SCHEMA public TO gastro_app;
 -- miembro, asi que no puede hacer SET ROLE. La alternativa seria un esquema
 -- aparte solo para estas funciones, que complica el search_path y las
 -- migraciones sin ganar nada practico con dos funciones.
+GRANT USAGE, CREATE ON SCHEMA public TO gastro_definer;
+
+-- La base sombra necesita lo mismo que las otras dos.
+\connect gastro_shadow
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
+ALTER SCHEMA public OWNER TO gastro_migrator;
+GRANT USAGE ON SCHEMA public TO gastro_app;
+GRANT USAGE, CREATE ON SCHEMA public TO gastro_definer;
+
+-- Y ADEMAS en `template1`, que es la plantilla de toda base nueva.
+--
+-- Por que las dos cosas: al reaplicar las migraciones desde cero, la de la fase
+-- 1.2 hace `ALTER FUNCTION ... OWNER TO gastro_definer`, y eso exige que ese rol
+-- pueda crear objetos en el esquema donde vive la funcion. O sea que las
+-- migraciones YA dependian de este permiso — hasta ahora se concedia a mano en
+-- `gastro` y en `gastro_test`, lo que alcanzaba solo porque esas dos bases nunca
+-- se recreaban.
+--
+-- Con el permiso en `template1`, cualquier base que se cree despues lo hereda, y
+-- el dia que alguien recree la sombra a mano no tiene que acordarse de este
+-- detalle. Es mas amplio que conceder base por base, y se acepta por lo mismo
+-- que el resto: `gastro_definer` es NOLOGIN y `gastro_app` no es miembro, asi
+-- que nadie puede usarlo para nada.
+\connect template1
 GRANT USAGE, CREATE ON SCHEMA public TO gastro_definer;

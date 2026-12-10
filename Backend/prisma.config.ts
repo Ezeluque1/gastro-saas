@@ -31,5 +31,19 @@ export default defineConfig({
   },
   datasource: {
     url: env('DATABASE_MIGRATION_URL'),
+    /**
+     * Base sombra de `prisma migrate dev`: ahi recrea el esquema desde cero
+     * para calcular el diff contra el actual.
+     *
+     * Se declara explicita en vez de dejar que Prisma la cree. La que crea
+     * Prisma queda con el `public` propiedad del superusuario, y desde Postgres
+     * 15 ese esquema no concede CREATE a PUBLIC, asi que el rol migrador no
+     * puede escribir en su propia base sombra: `migrate dev` falla con
+     * "permission denied for schema public".
+     *
+     * `docker/postgres-init/01-roles.sql` la crea con `OWNER gastro_migrator`.
+     * Prisma la limpia entre corridas y nunca guarda datos ahi.
+     */
+    shadowDatabaseUrl: env('DATABASE_SHADOW_URL'),
   },
 });
