@@ -100,6 +100,13 @@ export interface SessionRepository {
     userId: string | null;
     expiresAt: Date;
     revokedAt: Date | null;
+    /**
+     * De la fila del usuario, que ya se trae con la sesion.
+     *
+     * `false` cuando la sesion no tiene usuario (la de soporte, fase 8): esa no
+     * entra a las rutas de negocio por otro camino.
+     */
+    mustChangePassword: boolean;
   } | null>;
 
   /** Marca `revoked_at`. Idempotente. */

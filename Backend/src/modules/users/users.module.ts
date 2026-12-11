@@ -5,9 +5,11 @@ import type { PermissionPolicy, SessionInfo } from '../../shared/http/index.js';
 import { auditModule } from '../audit/index.js';
 import { tenantsModule } from '../tenants/index.js';
 
+import { AccountsController } from './api/accounts.controller.js';
 import { RolesController } from './api/roles.controller.js';
 import { UsersController } from './api/users.controller.js';
 import { usersRouter } from './api/users.router.js';
+import { AccountsService } from './application/accounts.service.js';
 import { RolesService } from './application/roles.service.js';
 import { UsersService } from './application/users.service.js';
 import {
@@ -76,23 +78,52 @@ export const usersModule = createUsersModule();
  * Asi que la dependencia va al reves: `src/app.ts`, que importa los dos
  * modulos, le pasa `authModule.validateSession`.
  */
-export function createUsersRouter(deps: {
+/**
+ * Arma la politica de permisos que consumen los envoltorios de `shared/http`.
+ *
+ * Vive aca porque este modulo es el que conoce el catalogo y el calculo de
+ * permisos efectivos. La exporta para que `src/app.ts` la arme UNA vez y la
+ * reparta a todos los routers: los demas modulos no pueden importar a `users`
+ * cuando `users` ya los importa a ellos (pasa con `tenants`, que resuelve el
+ * slug), y tener dos armados de la misma politica seria pedir que un dia difieran.
+ */
+export function createPermissionPolicy(deps: {
   validateSession: (tx: Tx, token: string) => Promise<SessionInfo | null>;
   cookieName: string;
-}): Router {
-  const policy: PermissionPolicy<EffectivePermissions, Permission> = {
+}): PermissionPolicy<EffectivePermissions, Permission> {
+  return {
     cookieName: deps.cookieName,
     validateSession: deps.validateSession,
     loadPermissions: usersModule.loadPermissions,
     can: usersModule.can,
     canUseSuspendedTenant,
   };
+}
+
+export function createUsersRouter(deps: {
+  policy: PermissionPolicy<EffectivePermissions, Permission>;
+  /**
+   * Cierra todas las sesiones de un usuario. La trae `auth`, por `src/app.ts`:
+   * si este modulo lo importara habria un ciclo.
+   */
+  revokeAllSessionsOf: (tx: Tx, userId: string) => Promise<number>;
+}): Router {
+  const policy = deps.policy;
 
   const roles = new RolesController(
     new RolesService(new PrismaRolesRepository(), auditModule.service),
   );
 
-  return usersRouter(new UsersController(), roles, {
+  const accounts = new AccountsController(
+    new AccountsService(
+      new PrismaUserRepository(),
+      auditModule.service,
+      deps.revokeAllSessionsOf,
+      usersModule.loadPermissions,
+    ),
+  );
+
+  return usersRouter(new UsersController(), roles, accounts, {
     resolveTenant: (slug) => tenantsModule.service.resolveBySlug(slug),
     policy,
   });

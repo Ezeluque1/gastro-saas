@@ -154,8 +154,23 @@ model UserBranchRole {
   role   Role    @relation(fields: [roleId], references: [id], onDelete: Restrict)
 
   // La unicidad real necesita tratar el NULL de branchId como un valor, para
-  // que no se pueda asignar dos veces el mismo rol global. Eso se agrega en la
-  // migracion con UNIQUE NULLS NOT DISTINCT, que Prisma todavia no modela.
+  // que no se pueda asignar dos veces el mismo rol global. Eso lo hace la
+  // migracion de la fase 1.1 con UNIQUE NULLS NOT DISTINCT, que Prisma todavia
+  // no modela.
+  //
+  // Se DECLARA aca igual, con el mismo nombre, por un motivo practico: sin la
+  // declaracion, `prisma migrate dev` ve un indice que su esquema no conoce y
+  // genera `DROP INDEX "user_branch_roles_unique"` en cada diff — o sea que la
+  // proxima migracion borraria en silencio la proteccion contra asignaciones
+  // globales duplicadas. Declarandolo, Prisma lo reconoce por el nombre y lo
+  // deja en paz.
+  //
+  // El `NULLS NOT DISTINCT` no viaja en esta declaracion, y no hace falta: el
+  // indice ya existe en todos los entornos porque lo crea la migracion, y
+  // Prisma no modela esa diferencia, asi que tampoco detecta drift. Lo unico
+  // que NO hay que hacer es crear la base con `prisma db push`, que lo crearia
+  // sin esa clausula; el proyecto usa migraciones.
+  @@unique([tenantId, userId, branchId, roleId], map: "user_branch_roles_unique")
   @@index([tenantId, userId])
   @@index([tenantId, branchId])
   @@map("user_branch_roles")

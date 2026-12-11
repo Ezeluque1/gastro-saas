@@ -31,6 +31,7 @@ export type {
 } from './route-context.js';
 export {
   permissionRoute,
+  authenticatedRoute,
   tenantWide,
   branchFromQuery,
   branchFromParams,

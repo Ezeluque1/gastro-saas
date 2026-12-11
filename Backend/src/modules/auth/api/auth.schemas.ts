@@ -29,7 +29,11 @@ export const activateSchema = z.strictObject({
 });
 
 export const loginSchema = z.strictObject({
-  login: z.string().min(1).max(60),
+  // A minusculas, igual que al crear el usuario (`users/api/users.schemas.ts`).
+  // El indice unico es `(tenant_id, login)` con comparacion exacta, asi que sin
+  // esto una cuenta creada como `caja1` no entraria escribiendo `Caja1` — y en
+  // una tablet la primera letra sale en mayuscula sola.
+  login: z.string().trim().toLowerCase().min(1).max(60),
   // En el login NO se valida la politica de clave: hacerlo rechazaria con un
   // error distinto una clave corta, y eso delata que la cuenta existe o no.
   // Toda clave incorrecta tiene que dar el mismo 401.

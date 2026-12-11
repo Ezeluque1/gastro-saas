@@ -84,3 +84,135 @@ export const deleteRoleQuerySchema = z.strictObject({
 export type CreateRoleInput = z.infer<typeof createRoleSchema>;
 export type RenameRoleInput = z.infer<typeof renameRoleSchema>;
 export type ReplacePermissionsInput = z.infer<typeof replacePermissionsSchema>;
+
+/* -------------------------------------------------------------------------- */
+/* Usuarios (fase 2.3)                                                        */
+/* -------------------------------------------------------------------------- */
+
+/**
+ * El nombre de ingreso.
+ *
+ * Se normaliza a **minusculas**, y eso importa: el indice unico es
+ * `(tenant_id, login)` con comparacion exacta, y el login tambien busca exacto.
+ * Sin normalizar, un usuario creado como `Caja1` no podria entrar escribiendo
+ * `caja1`, y el local tendria dos cuentas distintas que se leen igual. La misma
+ * normalizacion se aplica en `POST /auth/login` (ver `auth.schemas.ts`).
+ *
+ * Sin espacios ni arroba: un login con espacios se tipea mal en una tablet, y
+ * uno con `@` se confunde con el email.
+ */
+export const loginNameSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .min(3)
+  .max(60)
+  .regex(/^[a-z0-9._-]+$/, {
+    error: 'Solo letras sin acento, numeros, punto, guion y guion bajo.',
+  });
+
+const personNameSchema = z.string().trim().min(1).max(120);
+
+/**
+ * El email, opcional.
+ *
+ * A minusculas porque el indice unico esta sobre `lower(email)`. `null` explicito
+ * para poder BORRARLO en el PATCH: omitir el campo y mandarlo en null son cosas
+ * distintas, y sin el null no habria forma de quitar un email mal cargado.
+ */
+const optionalEmailSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .max(180)
+  .pipe(z.email())
+  .nullable();
+
+/** Una asignacion de rol. `branchId` nulo es "todas las sucursales". */
+const branchRoleSchema = z.strictObject({
+  branchId: z.uuid().nullable(),
+  roleId: z.uuid(),
+});
+
+/**
+ * El conjunto de asignaciones.
+ *
+ * Al menos una: un usuario sin rol no puede hacer nada y ni siquiera ve su
+ * propio local, asi que es un estado que no vale la pena poder crear. Para
+ * sacarle el acceso a alguien estan la baja y el rol sin permisos.
+ *
+ * Los repetidos se descartan: el indice unico de la base los rechazaria con un
+ * 409 que no explica nada, y mandar dos veces la misma asignacion expresa lo
+ * mismo que mandarla una.
+ */
+const branchRolesSchema = z
+  .array(branchRoleSchema)
+  .min(1)
+  .max(50)
+  .transform((items) => {
+    const vistos = new Set<string>();
+
+    return items.filter((item) => {
+      const clave = `${item.branchId ?? 'todas'}:${item.roleId}`;
+      if (vistos.has(clave)) return false;
+      vistos.add(clave);
+      return true;
+    });
+  });
+
+export const userIdParamsSchema = z.strictObject({
+  slug: z.string(),
+  id: z.uuid(),
+});
+
+export const listUsersQuerySchema = z.strictObject({
+  roleId: z.uuid().optional(),
+  branchId: z.uuid().optional(),
+  /** Llega como texto en la query: `?active=false`. */
+  active: z
+    .enum(['true', 'false'])
+    .transform((v) => v === 'true')
+    .optional(),
+  q: z.string().trim().min(1).max(60).optional(),
+});
+
+export const createUserSchema = z.strictObject({
+  login: loginNameSchema,
+  name: personNameSchema,
+  /**
+   * Opcional. Que NO se verifica: lo escribio el Dueno y nadie comprobo que
+   * exista ni que sea de esta persona, asi que la recuperacion por codigo —que
+   * exige email verificado— no va a funcionar con el.
+   */
+  email: optionalEmailSchema.optional(),
+  branchRoles: branchRolesSchema,
+});
+
+export const updateUserSchema = z.strictObject({
+  name: personNameSchema,
+  email: optionalEmailSchema,
+  version: versionSchema,
+});
+
+export const replaceBranchRolesSchema = z.strictObject({
+  branchRoles: branchRolesSchema,
+  version: versionSchema,
+});
+
+export const deleteUserQuerySchema = z.strictObject({
+  version: z.coerce.number().int().min(1),
+});
+
+export type CreateUserInput = z.infer<typeof createUserSchema>;
+export type UpdateUserInput = z.infer<typeof updateUserSchema>;
+export type ReplaceBranchRolesInput = z.infer<typeof replaceBranchRolesSchema>;
+
+/**
+ * El cuerpo de la reactivacion: solo la `version`.
+ *
+ * Va en el cuerpo y no en la query, al contrario del DELETE: este es un POST,
+ * que ya manda cuerpo JSON, asi que no hay motivo para sacarla de ahi.
+ */
+export const reactivateUserSchema = z.strictObject({
+  version: versionSchema,
+});

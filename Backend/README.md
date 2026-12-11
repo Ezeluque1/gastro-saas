@@ -13,9 +13,13 @@ clave, sesiones propias y local suspendido). Su entregable funciona de punta a
 punta: se da de alta un local, el Dueño activa su cuenta, entra, consulta `/me`,
 cambia su clave, la recupera por código y administra sus sesiones.
 
-En curso la **Fase 2**, cortada en cuatro: **2.1** (el chequeo de permisos y el
-catálogo) y **2.2** (roles y la escritura de auditoría) cerradas; siguen 2.3
-(usuarios) y 2.4 (sucursales, ajustes y medios de pago).
+**Fase 2 cerrada**, en cuatro partes: 2.1 (el chequeo de permisos y el
+catálogo), 2.2 (roles y la escritura de auditoría), 2.3 (usuarios, claves
+temporales y quién restablece a quién) y 2.4 (sucursales, ajustes y medios de
+pago). Su entregable funciona: el Dueño crea un Encargado y un Recepcionista, y
+las pruebas demuestran que cada rol hace solo lo que le corresponde.
+
+Sigue la **Fase 3**: catálogo y precios.
 
 ## Arranque
 
@@ -26,12 +30,25 @@ y Docker.
 cp .env.example .env
 cp .env.test.example .env.test
 npm install
-npm run test:local          # levanta Postgres, migra y corre las 332 pruebas
+npm run test:local          # levanta Postgres, migra y corre las 525 pruebas
 ```
 
 `test:local` es el comando que levanta todo: arranca el contenedor, espera su
 healthcheck, aplica las migraciones en la base de pruebas y corre Vitest. Sirve
 para verificar de cero que el entorno quedo bien.
+
+> **Si tu contenedor es anterior a la base sombra** (se agregó al cerrar la Fase
+> 2), el init de Docker no se vuelve a ejecutar sobre un volumen existente. O
+> recreás el contenedor con `npm run db:down && npm run db:up`, o creás la base a
+> mano:
+>
+> ```bash
+> docker exec gastro-db psql -U postgres -c "CREATE DATABASE gastro_shadow OWNER gastro_migrator;"
+> ```
+>
+> Sin ella, `npm run db:migrate` falla con `P1003`. `db:deploy` y las pruebas no
+> la necesitan, y tampoco el CI ni la imagen de Docker: `DATABASE_SHADOW_URL` es
+> **opcional**, y si no está, `prisma.config.ts` simplemente no la declara.
 
 Para levantar el servidor:
 
@@ -270,6 +287,35 @@ validar la sesión, que es de `auth`, y `auth` ya importa a `users` para calcula
 los permisos de `/auth/me`. Cablearlo adentro cerraría un ciclo entre dos
 singletons que se evalúan al importar, y eso revienta por TDZ lejos de la causa.
 
+**Rutas de sola sesión.** La tabla de endpoints marca varias lecturas como
+"Sesión" y no con un permiso del catálogo: el local, sus sucursales, sus ajustes
+y sus medios de pago. Sin eso el frontend no puede ni dibujar la pantalla, y al
+cobrar hay que poder elegir un medio de pago.
+
+Para eso está `authenticatedRoute`. La primera versión usaba un permiso que
+todos los roles tienen, y eso era mentir: el día que alguien editara ese rol
+perdería pantallas que no tienen nada que ver. El envoltorio igual carga los
+permisos —el handler los usa para recortar las sucursales al alcance del
+usuario— e igual aplica la regla del local suspendido.
+
+**La política de permisos se arma una vez en `src/app.ts` y se reparte.** Tiene
+que ser ahí: la arma `users`, pero `users` importa a `auth` (para la sesión) y a
+`tenants` (para el slug), y los dos lo importan a él. Ese archivo es el único
+que conoce a los tres sin cerrar ningún ciclo, y tener dos armados de la misma
+política sería pedir que un día difieran.
+
+`tenants` sí usa el **tipo** de los permisos de `users`, con `import type`: con
+`verbatimModuleSyntax` se borra al compilar, así que no queda ningún `require` y
+el grafo en ejecución no cambia. Lo que no se puede traer son valores.
+
+**Los horarios de una sucursal son un arreglo de tramos por día**, no un rango
+único, porque la rotisería típica cierra a la tarde: el turno partido es el caso
+normal. Un `to` menor o igual al `from` cruza la medianoche — sin eso no se
+podría expresar el viernes a la noche, que es el horario más rentable. Los
+tramos se parten en dos intervalos para detectar solapamientos sin casos
+especiales, y los solapamientos se rechazan: un tramo encimado no tiene lectura
+obvia y cada pantalla elegiría distinto.
+
 **La auditoría se escribe dentro de la transacción del cambio.** Es lo contrario
 de `afterCommit`: ahí van los efectos externos (un email), y lo que se busca es
 que salgan recién cuando el cambio ya está firme. Acá se busca lo opuesto — que
@@ -295,6 +341,49 @@ después insertar, se intenta y se interpreta el error del índice único
 (`isUniqueViolation` en `shared/db/errors.ts`, que mira el `code` de Prisma por
 estructura para no abrirle la puerta al cliente generado fuera de `shared/db`).
 Un chequeo previo deja una ventana donde dos requests pasan las dos.
+
+**Dar acceso a alguien son dos caminos, no uno.** El primer Dueño llega por un
+**link** de un solo uso y elige su clave, así que el administrador de plataforma
+nunca la conoce. Los empleados llegan por una **clave temporal** que el sistema
+genera y muestra una sola vez: doce caracteres de un alfabeto sin `0`/`O` ni
+`1`/`I`/`l`, en grupos de cuatro, con 72 horas de vida y
+`must_change_password = true`.
+
+La diferencia no es cosmética: un repartidor puede no tener email, y sin clave
+temporal no habría forma de darle acceso. Lo incómodo es que quien la genera la
+ve, y eso se acepta con una defensa de comportamiento y no de criptografía — si
+alguien la usara antes que el empleado, tendría que fijar una clave propia y el
+empleado después no podría entrar. Esa diferencia se nota enseguida y queda en
+la auditoría.
+
+**Quién restablece la clave de quién.** Restablecer una clave es, en la
+práctica, poder entrar como esa persona. La jerarquía es `owner` > `manager` >
+`cashier` = `courier`, nadie restablece a un rol igual o superior, y la única
+excepción es Dueño sobre Dueño — que es la forma de que un Dueño que perdió el
+acceso lo recupere sin llamar a la plataforma.
+
+El caso que el documento no cubría son los roles que **crea el local**: no
+tienen clave de plantilla, así que por jerarquía quedarían en el nivel más bajo
+y cualquiera con el permiso podría restablecerlos. Como el Dueño puede crear un
+rol con `users.manage`, eso sería un camino de escalada. Se cierra con una
+segunda condición: a un usuario con `users.manage`, `roles.manage` o
+`settings.manage` solo le restablece la clave un Dueño.
+
+**El último Dueño no se puede ir.** Ni por la baja ni quitándole el rol: las dos
+cosas dejan al local sin nadie que pueda administrar usuarios, roles ni
+configuración, y recuperarlo requeriría entrar a la base a mano. De ahí que el
+documento recomiende tener **dos Dueños** por local.
+
+**La clave temporal sin cambiar frena los endpoints de negocio.** 403
+`password_change_required`, y las rutas de `auth` quedan exentas por
+construcción: usan `sessionRoute` directo y el guard vive en los dos envoltorios
+de permisos. Entrar, salir, ver la propia cuenta, cambiar la clave y administrar
+las propias sesiones tienen que funcionar — si no, el usuario no podría ni
+cumplir con lo que el sistema le pide.
+
+El guard corre **antes** del chequeo de permiso: a quien tiene que cambiar la
+clave no le importa qué permiso le falta, le importa que tiene que cambiar la
+clave.
 
 **La suspensión del local son dos reglas, en dos lugares.**
 `tenantWriteGuard()` frena las escrituras de todos y decide por método HTTP, sin
@@ -436,30 +525,44 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   Conectar Resend necesita dominio verificado y es Fase 8. Hasta entonces, el
   Dueño no puede recuperar su clave sin que alguien le lea el log: es la
   limitación más visible de lo que hay hoy.
-- **Cambio de email del Dueño.** `POST /auth/email-change/request` y
-  `/confirm` están en el documento y no implementados: son otro flujo de
-  verificación por email completo, y sin envío real no se pueden probar de
-  punta a punta. Van con el envío.
-- **Claves temporales.** `must_change_password` y `password_expires_at` ya se
-  respetan en el login y se apagan al cambiar la clave, pero nada las **genera**
-  todavía: eso nace con `POST /users` y el restablecimiento que hace el
-  Encargado, en la Fase 2.
-- **Falta la columna `version` en `branches`.** El plan de desarrollo pide
-  control de ediciones simultáneas con `version`, y `users`, `roles` y
-  `tenant_settings` la tienen; `branches` no. Encontrado al explorar la Fase
-  2.1. La migración va en la 2.4, que es la que expone `PATCH /branches/{id}`:
-  hoy no hay endpoint que edite una sucursal, así que no se puede perder nada.
-- **`must_change_password` no se hace cumplir del lado del servidor.** El
-  documento solo dice que el login "responde `mustChangePassword: true`": es una
-  señal para el frontend, y no define ningún bloqueo. O sea que un usuario con
-  clave temporal puede hoy usar la API sin cambiarla, si saltea la pantalla.
-  Queda anotado y **no** inventado en la 2.1: decidir si el servidor debe
-  rechazar el resto de las rutas es una regla de producto, no un detalle de
-  implementación.
+- **Cambio de email, y la verificación que queda vieja.** Son **un solo
+  pendiente**, decidido así al cerrar la 2.3. `POST /auth/email-change/request`
+  y `/confirm` están en el documento y no implementados: son otro flujo de
+  verificación por email completo, y sin envío real no se pueden probar de punta
+  a punta. Lo que hoy falta por eso es que **cambiar el email no revisa su
+  verificación**: `PATCH /users/{id}` no toca `email_verified_at`. Para un
+  usuario creado por el Dueño no cambia nada (nace sin verificar), pero un Dueño
+  con email verificado que se cambie la dirección dejaría verificada una casilla
+  que nadie confirmó — y con ella podría pedir el código de recuperación. El
+  arreglo correcto es el flujo con confirmación, así que **las dos mitades van
+  juntas a la Fase 8**, que es donde entra el envío real.
 - **Lectura del historial de auditoría.** El escritor ya está (Fase 2.2) y los
   cambios de roles dejan su rastro, pero `GET /audit-log` —la pantalla que el
   Dueño consulta, con paginación por cursor— es Fase 7. Hoy el rastro existe y
   no se puede leer por la API.
+- **Los nombres no son únicos en `branches` ni en `payment_methods`.** `roles` y
+  `users` sí tienen índice único; estas dos no, así que un local puede tener dos
+  sucursales "Centro" o dos medios "Efectivo". Elegir en una lista con dos
+  iguales es confuso. No se agregó la restricción porque ni el documento ni el
+  esquema la piden, y agregarla es un cambio de contrato: hay una prueba en cada
+  módulo que **afirma el comportamiento actual**, así que si se decide agregarla,
+  esas pruebas se ponen en rojo y hay que cambiarlas a propósito.
+- **Se pueden dar de baja TODOS los medios de pago**, y el local queda sin forma
+  de cobrar. Misma situación que arriba: no hay un `last_payment_method` en el
+  documento, y hay una prueba que lo deja registrado. La regla análoga sí existe
+  para sucursales (`last_branch`) y para el último Dueño (`last_owner`), porque
+  ésas se acordaron explícitamente.
+- **Los medios de pago no tienen `version`.** Son la única entidad editable de la
+  Fase 2 sin control de ediciones simultáneas: la tabla no tiene la columna y la
+  tabla de endpoints no la pide. Tienen dos campos y se tocan una vez al dar de
+  alta el local, así que la ventana es teórica — pero es una asimetría y conviene
+  saberla.
+- **`branch_in_use` todavía no verifica nada.** El documento pide 422
+  `branch_in_use` al dar de baja una sucursal con caja abierta o pedidos en
+  curso, y esas tablas no existen (`cash_sessions` es Fase 6, `orders` es Fase
+  5). El endpoint ya existe y el lugar donde entra el chequeo está marcado en
+  `canDeactivateBranch`; cuando esas fases lleguen, se suma ahí y el endpoint no
+  cambia.
 - **Límites en memoria.** Los de login y de recuperación de clave viven en el
   proceso. Alcanza porque el MVP corre **una** instancia; con varias, cada
   límite se multiplica por la cantidad de instancias y hay que moverlos a la
@@ -488,6 +591,53 @@ Ninguno bloquea el desarrollo. El paso a paso está en
   confirmarlo con su soporte antes de cobrarle a un local.
 
 ### Resueltos
+
+- **`must_change_password` ahora se hace cumplir del lado del servidor.** Todo
+  endpoint de negocio responde 403 `password_change_required` mientras la bandera
+  siga en true; las rutas de autenticación quedan exentas **por construcción**,
+  porque usan `sessionRoute` directo y el guard vive en los dos envoltorios de
+  permisos.
+
+  Se resolvió antes de la Fase 3 por el costo de postergarlo: con doce endpoints
+  la decisión de qué queda permitido es acotada, y con los ochenta de la Fase 7
+  habría que auditarlos todos. El agujero era real — la clave temporal la ve
+  quien da el alta, y la defensa que describe el documento (el empleado nota que
+  alguien la usó) sólo funciona si el intruso la **cambia**.
+
+  La bandera viaja en `SessionInfo`, que la validación de sesión ya trae con la
+  fila del usuario: no agrega una consulta por request.
+
+- **`prisma migrate dev`**, que no funcionaba y obligaba a escribir cada
+  migración a mano. Se resolvió antes de la Fase 3, que es la tanda de
+  migraciones más grande del proyecto. Hicieron falta tres cosas, y las dos
+  últimas no eran obvias:
+
+  1. Una base sombra declarada (`DATABASE_SHADOW_URL` + `shadowDatabaseUrl` en
+     `prisma.config.ts`) y creada por el init de Docker. Prisma **no** la crea si
+     se la declara explícita: falla con `P1003`.
+  2. El `GRANT USAGE, CREATE ON SCHEMA public TO gastro_definer` **dentro** de la
+     migración de la fase 1.2. Estaba sólo en el SQL de inicialización, base por
+     base, y Prisma le hace `DROP SCHEMA public CASCADE` a la sombra antes de
+     reaplicar — lo que borra cualquier permiso previo. De paso arregla un riesgo
+     real de despliegue: esa migración no podía aplicarse sola sobre una base
+     limpia, que es justo lo que va a pasar en producción (Fase 8).
+  3. Declarar `user_branch_roles_unique` en el esquema Prisma. Sin eso, `migrate
+dev` veía un índice que no conoce y generaba `DROP INDEX` en **cada** diff:
+     la próxima migración habría borrado en silencio la protección contra
+     asignaciones globales duplicadas.
+
+  Cambiar una migración ya aplicada altera su checksum, así que se actualizó a
+  mano en `gastro` y `gastro_test` para no perder los locales de prueba. Un
+  entorno nuevo no necesita nada.
+
+- **Reactivar a un usuario dado de baja.** `POST /users/{id}/reactivate`, en la
+  fase 2.4. Se consideró postergarlo a la Fase 8 junto con el pendiente del
+  email y se descartó: el objetivo de esa fase es "operar el sistema sin tocar
+  la base a mano", pero ninguna de sus **tareas** lo cubría —su panel es el del
+  administrador de plataforma, y su "gestión de locales" es estado, plan y
+  sucursales, no los usuarios de un local—. Mandarlo ahí no era postergarlo sino
+  dejarlo sin dueño, y entre medio hay cinco fases donde una baja equivocada no
+  tendría arreglo, incluido el onboarding del piloto.
 
 - El aviso de `npm audit` por un ReDoS en `effect`: `@prisma/config` lo fija en
   `3.20.0` y la vulnerabilidad afecta a `<=3.22.0`, así que hay un `overrides`

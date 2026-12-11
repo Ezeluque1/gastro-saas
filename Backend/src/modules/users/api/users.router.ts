@@ -13,14 +13,22 @@ import {
 import type { EffectivePermissions } from '../domain/effective-permissions.js';
 import type { Permission } from '../domain/permissions.js';
 
+import type { AccountsController } from './accounts.controller.js';
 import type { RolesController } from './roles.controller.js';
 import type { UsersController } from './users.controller.js';
 import {
   createRoleSchema,
+  createUserSchema,
   deleteRoleQuerySchema,
+  deleteUserQuerySchema,
+  listUsersQuerySchema,
+  reactivateUserSchema,
   renameRoleSchema,
+  replaceBranchRolesSchema,
   replacePermissionsSchema,
   roleIdParamsSchema,
+  updateUserSchema,
+  userIdParamsSchema,
 } from './users.schemas.js';
 
 /**
@@ -52,6 +60,7 @@ type PermissionHandlerOf = PermissionHandler<EffectivePermissions>;
 export function usersRouter(
   controller: UsersController,
   roles: RolesController,
+  accounts: AccountsController,
   deps: UsersRouterDeps,
 ): Router {
   const router = Router();
@@ -105,6 +114,70 @@ export function usersRouter(
     '/roles/:id',
     validate({ params: roleIdParamsSchema, query: deleteRoleQuerySchema }),
     conPermiso('roles.manage', roles.remove),
+  );
+
+  /* ---------------------------------------------------------------------- */
+  /* Usuarios                                                               */
+  /* ---------------------------------------------------------------------- */
+
+  local.get(
+    '/users',
+    validate({ query: listUsersQuerySchema }),
+    conPermiso('users.manage', accounts.list),
+  );
+
+  local.post(
+    '/users',
+    validate({ body: createUserSchema }),
+    conPermiso('users.manage', accounts.create),
+  );
+
+  local.get(
+    '/users/:id',
+    validate({ params: userIdParamsSchema }),
+    conPermiso('users.manage', accounts.get),
+  );
+
+  local.patch(
+    '/users/:id',
+    validate({ params: userIdParamsSchema, body: updateUserSchema }),
+    conPermiso('users.manage', accounts.update),
+  );
+
+  local.put(
+    '/users/:id/branch-roles',
+    validate({ params: userIdParamsSchema, body: replaceBranchRolesSchema }),
+    conPermiso('users.manage', accounts.replaceBranchRoles),
+  );
+
+  local.delete(
+    '/users/:id',
+    validate({ params: userIdParamsSchema, query: deleteUserQuerySchema }),
+    conPermiso('users.manage', accounts.deactivate),
+  );
+
+  // Deshace la baja. Mismo permiso que la baja, por simetria: quien puede dar
+  // de baja puede corregirse.
+  local.post(
+    '/users/:id/reactivate',
+    validate({ params: userIdParamsSchema, body: reactivateUserSchema }),
+    conPermiso('users.manage', accounts.reactivate),
+  );
+
+  // El unico endpoint del modulo con un permiso distinto: el Encargado lo trae
+  // por plantilla, y el documento se lo da para que el Dueno no sea el cuello de
+  // botella cuando alguien se olvida la clave. Quien puede sobre quien lo decide
+  // el service, no el permiso.
+  local.post(
+    '/users/:id/reset-password',
+    validate({ params: userIdParamsSchema }),
+    conPermiso('users.reset_password', accounts.resetPassword),
+  );
+
+  local.delete(
+    '/users/:id/sessions',
+    validate({ params: userIdParamsSchema }),
+    conPermiso('users.manage', accounts.revokeSessions),
   );
 
   router.use('/l/:slug/api/v1', tenantFromSlug(deps.resolveTenant), local);

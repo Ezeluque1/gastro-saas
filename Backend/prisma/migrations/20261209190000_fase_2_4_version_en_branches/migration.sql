@@ -1,0 +1,16 @@
+-- Control de ediciones simultaneas en `branches`.
+--
+-- `users`, `roles` y `tenant_settings` tienen la columna `version` desde la
+-- fase 1.1; a `branches` se le habia pasado, y el hueco se detecto al explorar
+-- la fase 2.1. Se cierra ahora porque la 2.4 es la que expone
+-- PATCH /branches/{id}: sin la columna, dos personas editando los horarios se
+-- pisarian en silencio y ganaria la ultima en guardar.
+--
+-- Escrita a mano y no con `migrate dev`: esa orden necesita una base sombra, y
+-- en Postgres 15+ el rol migrador no tiene CREATE sobre el `public` de una base
+-- nueva, asi que falla con "permission denied for schema public". Para una sola
+-- columna el SQL a mano es mas corto que arreglar el entorno.
+--
+-- DEFAULT 1 y NOT NULL: las filas que ya existen arrancan en 1, igual que una
+-- sucursal nueva. No hace falta backfill.
+ALTER TABLE "branches" ADD COLUMN "version" INTEGER NOT NULL DEFAULT 1;

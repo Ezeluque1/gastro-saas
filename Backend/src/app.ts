@@ -5,7 +5,8 @@ import { pinoHttp } from 'pino-http';
 import { config } from './config/index.js';
 import { SESSION_COOKIE_NAME, authModule } from './modules/auth/index.js';
 import { healthModule } from './modules/health/index.js';
-import { createUsersRouter } from './modules/users/index.js';
+import { createTenantsRouter } from './modules/tenants/index.js';
+import { createPermissionPolicy, createUsersRouter } from './modules/users/index.js';
 import {
   errorHandler,
   generalRateLimit,
@@ -108,15 +109,23 @@ export function createApp(options: AppOptions = {}): Express {
   // modulos (fase 2 en adelante) se apoyan en su sesion.
   app.use(authModule.routes);
 
-  // `users` va despues, y su router se arma aca y no en su modulo: necesita
-  // validar la sesion, que es de `auth`, y `auth` ya importa a `users` para
-  // calcular los permisos de /auth/me. Cablearlo adentro cerraria el ciclo.
+  // La politica de permisos se arma UNA vez aca y se reparte.
+  //
+  // Tiene que ser aca y no dentro de un modulo: la arma `users`, pero `users` ya
+  // importa a `auth` (para la sesion) y a `tenants` (para el slug), y los dos lo
+  // importan a el. Este archivo es el unico que conoce a los tres sin cerrar
+  // ningun ciclo. Tener dos armados de la misma politica seria pedir que un dia
+  // difieran.
+  const policy = createPermissionPolicy({
+    validateSession: authModule.validateSession,
+    cookieName: SESSION_COOKIE_NAME,
+  });
+
   app.use(
-    createUsersRouter({
-      validateSession: authModule.validateSession,
-      cookieName: SESSION_COOKIE_NAME,
-    }),
+    createUsersRouter({ policy, revokeAllSessionsOf: authModule.revokeAllSessionsOf }),
   );
+
+  app.use(createTenantsRouter({ policy }));
 
   for (const router of options.routers ?? []) {
     app.use(router);

@@ -27,10 +27,10 @@ import { canUseSuspendedTenant, usersModule } from '../index.js';
  * real del alta: asi los cuatro roles base y sus permisos salen de la plantilla
  * y no de filas escritas a mano para que la prueba pase.
  *
- * La excepcion son los usuarios que no son el Dueno: `POST /users` todavia no
- * existe (fase 2.3), asi que se crean con el repositorio. La clave se guarda con
- * `hashPassword`, el mismo que usa la activacion, para que el login real
- * funcione.
+ * `crearUsuario` escribe directo en la base, y eso es a proposito: sirve para
+ * armar un escenario en una linea cuando el usuario es solo decorado del caso
+ * que se prueba. Cuando lo que se prueba ES el alta, las pruebas de
+ * `users.test.ts` usan `POST /users`, que es el camino real.
  */
 
 export const CLAVE = 'una-clave-decente-2026';
@@ -242,11 +242,21 @@ export async function activar(local: LocalListo): Promise<void> {
   expect(res.status, 'activacion').toBe(204);
 }
 
-/** Abre una sesion y devuelve su cookie. */
-export async function entrar(local: LocalListo, login = 'dueno'): Promise<string> {
+/**
+ * Abre una sesion y devuelve su cookie.
+ *
+ * La clave por defecto es la de los usuarios que crea `crearUsuario`. Los que
+ * nacen por `POST /users` tienen una clave temporal generada, asi que hay que
+ * pasarla.
+ */
+export async function entrar(
+  local: LocalListo,
+  login = 'dueno',
+  password = CLAVE,
+): Promise<string> {
   const res = await escritura(request(app).post(`${local.base}/auth/login`)).send({
     login,
-    password: CLAVE,
+    password,
   });
 
   expect(res.status, `login de ${login}`).toBe(200);
@@ -255,6 +265,32 @@ export async function entrar(local: LocalListo, login = 'dueno'): Promise<string
   expect(cookie, 'cookie de sesion').not.toBeNull();
 
   return cookie!;
+}
+
+/**
+ * Entra con una clave temporal y la cambia, dejando la sesion lista para usar.
+ *
+ * Hace falta porque los endpoints de negocio rechazan a quien todavia no cambio
+ * su clave temporal (403 `password_change_required`). Cambiarla es justo lo que
+ * el sistema le pide al usuario, asi que esto es el camino real y no un atajo.
+ *
+ * La cookie sigue sirviendo: el cambio de clave revoca las OTRAS sesiones y
+ * conserva la actual.
+ */
+export async function entrarYCambiarClave(
+  local: LocalListo,
+  login: string,
+  claveTemporal: string,
+): Promise<string> {
+  const cookie = await entrar(local, login, claveTemporal);
+
+  const res = await escritura(request(app).post(`${local.base}/auth/change-password`))
+    .set('Cookie', cookie)
+    .send({ currentPassword: claveTemporal, newPassword: CLAVE });
+
+  expect(res.status, 'cambio de la clave temporal').toBe(200);
+
+  return cookie;
 }
 
 /** Activa al Dueno y devuelve la cookie de su sesion. */

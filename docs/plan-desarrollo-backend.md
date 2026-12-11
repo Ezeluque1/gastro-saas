@@ -91,9 +91,10 @@ Total del MVP (fases 0 a 9): unas 21 a 24 semanas.
 - Función `puede(usuario, permiso, sucursal)` y middleware que la aplica. Migración que suma permisos nuevos a los roles que correspondan.
 - Permisos con tope (`tenant_settings`): tope de descuento (10% inicial), tope por egreso y tope acumulado por turno. Ningún monto en pesos tiene valor por defecto.
 - Endpoints de usuarios y roles: alta, edición, baja lógica, asignación por sucursal, restablecimiento de clave (Encargado para Recepcionista y Delivery, Dueño para todos).
+- **Reactivación de un usuario dado de baja** (`POST /users/{id}/reactivate`), agregada al cerrar la fase 2.3: la baja apaga `active` y no había forma de deshacerla sin tocar la base. Endpoint propio y no un campo del `PATCH`, para que quede en la auditoría igual que la baja.
 - Reglas de seguridad: el Dueño no se puede quedar sin Dueño (`last_owner`), roles del sistema protegidos, límite de sucursales según el plan.
 - Sucursales: alta, edición y horarios. Configuración del local para el frontend (`GET` de ajustes sin credenciales).
-- Control de ediciones simultáneas con la columna `version`.
+- Control de ediciones simultáneas con la columna `version`. **La tenían `users`, `roles` y `tenant_settings` desde la fase 1.1; a `branches` le faltaba y se agregó en la 2.4.** Los medios de pago quedan sin `version`: la tabla no tiene la columna y la tabla de endpoints no la pide.
 
 **Entregable:** el Dueño crea un Encargado y un Recepcionista, y las pruebas demuestran que cada rol solo hace lo que le corresponde, incluido `403 permission_denied` con el permiso faltante.
 
