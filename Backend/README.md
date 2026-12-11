@@ -47,7 +47,8 @@ para verificar de cero que el entorno quedo bien.
 > ```
 >
 > Sin ella, `npm run db:migrate` falla con `P1003`. `db:deploy` y las pruebas no
-> la necesitan.
+> la necesitan, y tampoco el CI ni la imagen de Docker: `DATABASE_SHADOW_URL` es
+> **opcional**, y si no está, `prisma.config.ts` simplemente no la declara.
 
 Para levantar el servidor:
 

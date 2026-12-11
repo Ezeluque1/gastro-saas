@@ -24,6 +24,30 @@ if (process.env['NODE_ENV'] !== 'production') {
  *
  * docs/Backend: "Dos conexiones, dos roles" y "Migraciones".
  */
+/**
+ * Base sombra de `prisma migrate dev`: ahi Prisma recrea el esquema desde cero
+ * para calcular el diff contra el actual.
+ *
+ * **Es OPCIONAL a proposito, y eso importa.** Se declara con `process.env` y no
+ * con el `env()` de Prisma porque ese ayudante FALLA si la variable no esta, y
+ * la config se carga en toda invocacion del CLI — incluidas `prisma generate` y
+ * `prisma migrate deploy`, que no tienen nada que ver con la base sombra.
+ *
+ * Declararla como obligatoria rompio el CI y la imagen de Docker: ninguno de los
+ * dos define la variable, porque ninguno de los dos la necesita. `migrate dev`
+ * es una herramienta de desarrollo.
+ *
+ * **Por que se declara y no se deja que Prisma la cree.** La que crea Prisma
+ * queda con el `public` propiedad del superusuario, y desde Postgres 15 ese
+ * esquema no concede CREATE a PUBLIC, asi que el rol migrador no puede escribir
+ * en su propia base sombra: `migrate dev` falla con "permission denied for
+ * schema public". `docker/postgres-init/01-roles.sql` la crea con el dueno
+ * correcto.
+ *
+ * Prisma la limpia entre corridas y nunca guarda datos ahi.
+ */
+const shadowDatabaseUrl = process.env['DATABASE_SHADOW_URL'];
+
 export default defineConfig({
   schema: 'prisma/schema',
   migrations: {
@@ -31,19 +55,7 @@ export default defineConfig({
   },
   datasource: {
     url: env('DATABASE_MIGRATION_URL'),
-    /**
-     * Base sombra de `prisma migrate dev`: ahi recrea el esquema desde cero
-     * para calcular el diff contra el actual.
-     *
-     * Se declara explicita en vez de dejar que Prisma la cree. La que crea
-     * Prisma queda con el `public` propiedad del superusuario, y desde Postgres
-     * 15 ese esquema no concede CREATE a PUBLIC, asi que el rol migrador no
-     * puede escribir en su propia base sombra: `migrate dev` falla con
-     * "permission denied for schema public".
-     *
-     * `docker/postgres-init/01-roles.sql` la crea con `OWNER gastro_migrator`.
-     * Prisma la limpia entre corridas y nunca guarda datos ahi.
-     */
-    shadowDatabaseUrl: env('DATABASE_SHADOW_URL'),
+    // La base sombra va solo si esta declarada. Ver `shadowDatabaseUrl` arriba.
+    ...(shadowDatabaseUrl === undefined ? {} : { shadowDatabaseUrl }),
   },
 });
